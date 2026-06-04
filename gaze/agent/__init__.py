@@ -6,6 +6,7 @@
 
 from .events import AgentEvent, EventKind
 from .tools import AgentTools
-from .loop import run_agent
+from .loop import run_agent, run_turn
+from .session import GuidedSession
 
-__all__ = ["AgentEvent", "EventKind", "AgentTools", "run_agent"]
+__all__ = ["AgentEvent", "EventKind", "AgentTools", "run_agent", "run_turn", "GuidedSession"]

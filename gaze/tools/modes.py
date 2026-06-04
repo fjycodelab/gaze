@@ -9,7 +9,7 @@ import json
 import pathlib
 import re
 
-from gaze.agent import AgentTools, run_agent
+from gaze.agent import AgentTools, GuidedSession, run_agent
 from gaze.agent.events import AgentEvent
 from gaze.diff.model import DiffSet, TriageItem
 
@@ -146,3 +146,30 @@ def negative_space(diffset: DiffSet, hunk_id: str, on_event, max_turns: int = 16
     task, tools = built
     return run_agent(system=_load("negative_space"), task=task, agent_tools=tools,
                      on_event=on_event, max_turns=max_turns)
+
+
+# --------------------------------------------------- 导师带读 session 工厂
+def start_read_session(diffset: DiffSet, hunk_id: str) -> "GuidedSession | None":
+    """第一幕·带读理解:返回可多轮推进的 session(每次 step 推进一步)。"""
+    h = diffset.get_hunk(hunk_id)
+    if h is None:
+        return None
+    opening = (
+        f"仓库: {diffset.repo_path}\n"
+        f"要带读的 hunk(file: {h.file_path}, 上下文: {h.section or '无'}):\n\n{h.to_text()}\n\n"
+        "请开始带读:先用一两句给整体鸟瞰,再抛出第一个关注点。记住每次只讲一步,然后停下等我。"
+    )
+    return GuidedSession(_load("mentor_read"), opening, AgentTools(diffset.repo_path))
+
+
+def start_critique_session(diffset: DiffSet, hunk_id: str) -> "GuidedSession | None":
+    """第二幕·弊端审视:返回可多轮推进的 session。"""
+    h = diffset.get_hunk(hunk_id)
+    if h is None:
+        return None
+    opening = (
+        f"仓库: {diffset.repo_path}\n"
+        f"这个 hunk(file: {h.file_path}, 上下文: {h.section or '无'}):\n\n{h.to_text()}\n\n"
+        "我已经理解了它的功能。现在请带我逐步看它值得警惕的地方,每次只讲一个问题,先讲最危险的那个。"
+    )
+    return GuidedSession(_load("critique"), opening, AgentTools(diffset.repo_path))

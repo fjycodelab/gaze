@@ -4,6 +4,17 @@
 (存 prompts/)和任务拼装。triage 返回结构化评级,其余返回 markdown 文本(流式)。
 """
 
-from .modes import triage, explain, probe, demo, negative_space
+from .modes import (
+    triage,
+    explain,
+    probe,
+    demo,
+    negative_space,
+    start_read_session,
+    start_critique_session,
+)
 
-__all__ = ["triage", "explain", "probe", "demo", "negative_space"]
+__all__ = [
+    "triage", "explain", "probe", "demo", "negative_space",
+    "start_read_session", "start_critique_session",
+]

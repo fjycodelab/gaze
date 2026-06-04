@@ -43,6 +43,52 @@ def _call_with_retry(llm, system, messages, tools, on_event, max_retries: int = 
     return None
 
 
+def run_turn(
+    system: str,
+    messages: list,
+    agent_tools: AgentTools,
+    on_event: OnEvent,
+    max_turns: int = 14,
+) -> str:
+    """跑 agent 到一次 end_turn(= 推进「一步」),messages 被原地累积,返回这步文本。
+
+    导师带读靠它:每步跑到 end_turn 就停,把控制权交回给人;人回应后用同一 messages
+    再调一次继续。一次性任务(triage/explain 等,见 run_agent)也复用它。
+    同步阻塞(ToolLLM.call 同步);UI 应在后台线程跑,避免卡界面。
+    """
+    llm = get_llm()
+    tools = agent_tools.schemas()
+
+    for _ in range(max_turns):
+        resp = _call_with_retry(llm, system, messages, tools, on_event)
+        if resp is None:
+            return "[错误] LLM 调用反复失败（多为限流），请稍等片刻再试。"
+        messages.append({"role": "assistant", "content": resp.raw_content})
+
+        if resp.stop_reason != "tool_use":
+            return resp.text  # 这一步讲完,停下
+
+        # end_turn 之前的文字当作「过程思考」显示;真正的「这步结论」是上面的 return。
+        if resp.text.strip():
+            on_event(AgentEvent("thought", resp.text))
+
+        results = []
+        for tu in resp.tool_use_blocks:
+            on_event(AgentEvent("tool_call", "", tu["name"], tu["input"]))
+            try:
+                output = agent_tools.dispatch(tu["name"], tu["input"])
+            except Exception as e:  # noqa: BLE001
+                output = f"[tool error] {e}"
+            on_event(AgentEvent(
+                "tool_result", output, tu["name"],
+                ok=not output.startswith(("[tool error]", "[error]", "[denied]"))))
+            results.append(
+                {"type": "tool_result", "tool_use_id": tu["id"], "content": output[:20000]})
+        messages.append({"role": "user", "content": results})
+
+    return "[这一步推进过长，已暂停。可以让我继续。]"
+
+
 def run_agent(
     *,
     system: str,
@@ -51,46 +97,9 @@ def run_agent(
     on_event: OnEvent,
     max_turns: int = 16,
 ) -> str:
-    """跑一轮 agent 任务,返回 agent 的最终文字。
-
-    on_event 在每个关键节点被调用 —— UI 靠它实时显示过程。
-    这是同步阻塞函数(ToolLLM.call 同步);UI 层应在后台线程跑它,避免卡界面。
-    """
-    llm = get_llm()
-    tools = agent_tools.schemas()
-    messages = [{"role": "user", "content": task}]
+    """一次性任务(triage 等):建消息 → 跑到 end_turn → 返回最终文本。"""
     on_event(AgentEvent("status", "agent 启动…"))
-
-    for turn in range(max_turns):
-        resp = _call_with_retry(llm, system, messages, tools, on_event)
-        if resp is None:
-            return "[错误] LLM 调用反复失败（多为限流），请稍等片刻再试。"
-
-        messages.append({"role": "assistant", "content": resp.raw_content})
-
-        if resp.text.strip():
-            on_event(AgentEvent("thought", resp.text))
-
-        if resp.stop_reason != "tool_use":
-            on_event(AgentEvent("final", resp.text))
-            return resp.text
-
-        # 执行本轮所有工具调用,回灌结果。
-        results = []
-        for tu in resp.tool_use_blocks:
-            on_event(AgentEvent("tool_call", "", tu["name"], tu["input"]))
-            try:
-                output = agent_tools.dispatch(tu["name"], tu["input"])
-            except Exception as e:  # noqa: BLE001
-                output = f"[tool error] {e}"
-            on_event(
-                AgentEvent("tool_result", output, tu["name"],
-                           ok=not output.startswith(("[tool error]", "[error]", "[denied]"))),
-            )
-            results.append(
-                {"type": "tool_result", "tool_use_id": tu["id"], "content": output[:20000]},
-            )
-        messages.append({"role": "user", "content": results})
-
-    on_event(AgentEvent("status", f"达到最大轮数 {max_turns},停止。"))
-    return "[达到最大轮数,未得出最终结论]"
+    messages = [{"role": "user", "content": task}]
+    text = run_turn(system, messages, agent_tools, on_event, max_turns)
+    on_event(AgentEvent("final", text))
+    return text
