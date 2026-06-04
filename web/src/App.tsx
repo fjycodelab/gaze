@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import {
   ActionIcon, AppShell, Badge, Burger, Button, Collapse, Group, ScrollArea,
-  Stack, Tabs, Text, TextInput, Textarea, Title, Tooltip,
+  SegmentedControl, Stack, Tabs, Text, TextInput, Textarea, Title, Tooltip,
 } from '@mantine/core'
 import { useDisclosure } from '@mantine/hooks'
 import * as api from './api'
@@ -12,6 +12,7 @@ import DiffView from './components/DiffView'
 import StructureGraph from './components/StructureGraph'
 import ReadingPanel from './components/ReadingPanel'
 import VSplit from './components/VSplit'
+import FileTree from './components/FileTree'
 
 const RISK_COLOR: Record<string, string> = { high: 'red', medium: 'orange', low: 'green' }
 
@@ -19,11 +20,15 @@ type Source =
   | { kind: 'diff'; repo: string; ref: string }
   | { kind: 'commit'; repo: string; hash: string }
   | { kind: 'paste'; text: string }
+  | { kind: 'file'; repo: string; path: string }
 
 export default function App() {
   const [navOpened, { toggle: toggleNav }] = useDisclosure(true)
   const [navCollapsed, setNavCollapsed] = useState(false)
   const [loadOpen, setLoadOpen] = useState(true)
+  const [mode, setMode] = useState<'diff' | 'files'>('diff')
+  const [files, setFiles] = useState<string[]>([])
+  const [currentFile, setCurrentFile] = useState<string | null>(null)
 
   const [repo, setRepo] = useState('')
   const [ref, setRef] = useState('')
@@ -87,6 +92,14 @@ export default function App() {
     setCurrentCommit(hash)
     applyDiffset(await api.commitDiff(repo.trim(), hash), { kind: 'commit', repo: repo.trim(), hash })
   })
+  const doLoadFileTree = () => guard(async () => {
+    if (!repo.trim()) throw new Error('请填仓库路径')
+    setFiles((await api.getFileTree(repo.trim())).files)
+  })
+  const openFile = (path: string) => guard(async () => {
+    setCurrentFile(path)
+    applyDiffset(await api.openFile(repo.trim(), path), { kind: 'file', repo: repo.trim(), path })
+  })
 
   // 会话过期(后端重启丢了内存 diffset)时,用记住的 source 自动重载。
   async function reloadDiffset(): Promise<DiffSet | null> {
@@ -94,7 +107,8 @@ export default function App() {
     let ds: DiffSet
     if (source.kind === 'commit') ds = await api.commitDiff(source.repo, source.hash)
     else if (source.kind === 'diff') ds = await api.loadDiff(source.repo, source.ref)
-    else ds = await api.pasteDiff(source.text)
+    else if (source.kind === 'paste') ds = await api.pasteDiff(source.text)
+    else ds = await api.openFile(source.repo, source.path)
     setDiffset(ds)
     return ds
   }
@@ -146,37 +160,55 @@ export default function App() {
       <AppShell.Navbar p="sm">
         <ScrollArea h="100%" type="hover">
           <Stack gap="sm">
-            <Group justify="space-between">
-              <Text fw={600} size="sm">加载 diff</Text>
-              <Button size="compact-xs" variant="subtle" onClick={() => setLoadOpen((v) => !v)}>{loadOpen ? '收起' : '展开'}</Button>
-            </Group>
-            <Collapse in={loadOpen}>
-              <Stack gap="xs">
-                <TextInput size="xs" label="仓库路径" value={repo} onChange={(e) => setRepo(e.currentTarget.value)} />
-                <TextInput size="xs" label="ref（留空=工作区；或 main..HEAD）" value={ref} onChange={(e) => setRef(e.currentTarget.value)} />
-                <Group gap="xs" grow>
-                  <Button size="xs" variant="light" loading={busy} onClick={doLoadCommits}>📜 提交历史</Button>
-                  <Button size="xs" loading={busy} onClick={doLoadDiff}>加载 diff</Button>
-                </Group>
-                <Textarea size="xs" placeholder="或粘贴 unified diff…" value={pasteText} onChange={(e) => setPasteText(e.currentTarget.value)} autosize minRows={2} maxRows={6} styles={{ input: { fontFamily: 'monospace' } }} />
-                <Button size="xs" variant="light" onClick={doPaste}>解析粘贴</Button>
-              </Stack>
-            </Collapse>
+            <SegmentedControl
+              fullWidth size="xs" value={mode}
+              onChange={(v) => setMode(v as 'diff' | 'files')}
+              data={[{ label: '🔀 Diff Review', value: 'diff' }, { label: '📂 浏览文件', value: 'files' }]}
+            />
 
-            {commits.length > 0 && (
+            {mode === 'diff' ? (
               <>
-                <Text fw={600} size="sm">提交历史</Text>
-                <CommitTree commits={commits} current={currentCommit} onPick={pickCommit} />
+                <Group justify="space-between">
+                  <Text fw={600} size="sm">加载 diff</Text>
+                  <Button size="compact-xs" variant="subtle" onClick={() => setLoadOpen((v) => !v)}>{loadOpen ? '收起' : '展开'}</Button>
+                </Group>
+                <Collapse in={loadOpen}>
+                  <Stack gap="xs">
+                    <TextInput size="xs" label="仓库路径" value={repo} onChange={(e) => setRepo(e.currentTarget.value)} />
+                    <TextInput size="xs" label="ref（留空=工作区；或 main..HEAD）" value={ref} onChange={(e) => setRef(e.currentTarget.value)} />
+                    <Group gap="xs" grow>
+                      <Button size="xs" variant="light" loading={busy} onClick={doLoadCommits}>📜 提交历史</Button>
+                      <Button size="xs" loading={busy} onClick={doLoadDiff}>加载 diff</Button>
+                    </Group>
+                    <Textarea size="xs" placeholder="或粘贴 unified diff…" value={pasteText} onChange={(e) => setPasteText(e.currentTarget.value)} autosize minRows={2} maxRows={6} styles={{ input: { fontFamily: 'monospace' } }} />
+                    <Button size="xs" variant="light" onClick={doPaste}>解析粘贴</Button>
+                  </Stack>
+                </Collapse>
+
+                {commits.length > 0 && (
+                  <>
+                    <Text fw={600} size="sm">提交历史</Text>
+                    <CommitTree commits={commits} current={currentCommit} onPick={pickCommit} />
+                  </>
+                )}
+
+                <Group justify="space-between">
+                  <Text fw={600} size="sm">Hunks{diffset ? ` (${diffset.hunks.length})` : ''}</Text>
+                  <Button size="compact-xs" loading={triageRunning} disabled={!diffset} onClick={runTriage}>⚖ 分诊</Button>
+                </Group>
+                {diffset
+                  ? <HunkList diffset={diffset} items={items} selected={selected} onSelect={setSelected} />
+                  : <Text size="xs" c="dimmed">← 先加载 diff</Text>}
+              </>
+            ) : (
+              <>
+                <TextInput size="xs" label="仓库路径" value={repo} onChange={(e) => setRepo(e.currentTarget.value)} />
+                <Button size="xs" loading={busy} onClick={doLoadFileTree}>📂 加载文件树</Button>
+                {files.length > 0
+                  ? <FileTree files={files} selected={currentFile} onPick={openFile} />
+                  : <Text size="xs" c="dimmed">加载文件树后，点任意文件开始带读</Text>}
               </>
             )}
-
-            <Group justify="space-between">
-              <Text fw={600} size="sm">Hunks{diffset ? ` (${diffset.hunks.length})` : ''}</Text>
-              <Button size="compact-xs" loading={triageRunning} disabled={!diffset} onClick={runTriage}>⚖ 分诊</Button>
-            </Group>
-            {diffset
-              ? <HunkList diffset={diffset} items={items} selected={selected} onSelect={setSelected} />
-              : <Text size="xs" c="dimmed">← 先加载 diff</Text>}
           </Stack>
         </ScrollArea>
       </AppShell.Navbar>

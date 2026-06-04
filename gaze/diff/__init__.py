@@ -4,7 +4,10 @@
 """
 
 from .model import DiffLine, Hunk, FileDiff, DiffSet, TriageItem, Commit
-from .parser import get_git_diff, parse_unified_diff, get_commits, get_commit_diff
+from .parser import (
+    get_git_diff, parse_unified_diff, get_commits, get_commit_diff,
+    list_files, file_as_diffset,
+)
 
 __all__ = [
     "DiffLine",
@@ -17,4 +20,6 @@ __all__ = [
     "parse_unified_diff",
     "get_commits",
     "get_commit_diff",
+    "list_files",
+    "file_as_diffset",
 ]

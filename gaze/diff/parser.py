@@ -5,6 +5,7 @@ unified diff 输出,处理:普通修改 / 新增文件 / 删除文件 / 重命�
 """
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 
@@ -20,7 +21,8 @@ def get_git_diff(repo_path: str, ref_spec: str = "") -> tuple[str, str]:
     传 "main..HEAD" / "abc123 def456" 等 → 比较两个 ref。
     返回 (diff_text, source_desc)。git 不在 / 非仓库 → 抛 RuntimeError(不静默)。
     """
-    args = ["git", "-C", repo_path, "diff", "--no-color", "--unified=3"]
+    args = ["git", "-c", "core.quotepath=false", "-C", repo_path,
+            "diff", "--no-color", "--unified=3"]
     if ref_spec.strip():
         args += ref_spec.split()
         desc = ref_spec.strip()
@@ -47,7 +49,7 @@ def get_commits(repo_path: str, max_count: int = 80, range_spec: str = "") -> li
     range_spec 可选(如 'main..HEAD' 只看某范围);留空看最近 max_count 个。
     """
     fmt = "%H%x1f%h%x1f%an%x1f%ad%x1f%s"
-    args = ["git", "-C", repo_path, "log", f"-n{max_count}",
+    args = ["git", "-c", "core.quotepath=false", "-C", repo_path, "log", f"-n{max_count}",
             "--date=short", f"--pretty=format:{fmt}"]
     if range_spec.strip():
         args += range_spec.split()
@@ -69,7 +71,7 @@ def get_commits(repo_path: str, max_count: int = 80, range_spec: str = "") -> li
 def get_commit_diff(repo_path: str, commit_hash: str) -> tuple[str, str]:
     """单个提交引入的 diff(与其父对比)。返回 (diff_text, desc)。"""
     # --first-parent: merge commit 也能显示(相对第一父的)diff;普通 commit 不受影响。
-    args = ["git", "-C", repo_path, "show", commit_hash,
+    args = ["git", "-c", "core.quotepath=false", "-C", repo_path, "show", commit_hash,
             "--first-parent", "--no-color", "-U3", "--format="]
     try:
         proc = subprocess.run(args, capture_output=True, text=True, encoding="utf-8",
@@ -180,3 +182,39 @@ def parse_unified_diff(
             files.append(fd)
 
     return DiffSet(files=files, repo_path=repo_path, source_desc=source_desc)
+
+
+_FILE_MAX_LINES = 2000
+
+
+def list_files(repo_path: str, max_files: int = 3000) -> list[str]:
+    """git ls-files 列出项目文件(供前端建可点击文件树)。非 git / 失败 → []。"""
+    try:
+        proc = subprocess.run(["git", "-c", "core.quotepath=false", "-C", repo_path, "ls-files"],
+                              capture_output=True, text=True, encoding="utf-8",
+                              errors="replace", timeout=20)
+    except (FileNotFoundError, subprocess.TimeoutExpired, OSError):
+        return []
+    if proc.returncode != 0:
+        return []
+    return [f for f in proc.stdout.splitlines() if f.strip()][:max_files]
+
+
+def file_as_diffset(repo_path: str, rel_path: str) -> DiffSet:
+    """把整个文件包装成「全是 context 行的单 hunk」DiffSet —— 复用 diff 带读机制来读文件。"""
+    full = os.path.join(repo_path, rel_path) if repo_path else rel_path
+    try:
+        with open(full, encoding="utf-8", errors="replace") as f:
+            raw = f.read().splitlines()
+    except OSError as e:
+        raise RuntimeError(f"读不到文件 {rel_path}: {e}") from e
+    truncated = len(raw) > _FILE_MAX_LINES
+    if truncated:
+        raw = raw[:_FILE_MAX_LINES]
+    lines = [DiffLine("context", ln, i + 1, i + 1) for i, ln in enumerate(raw)]
+    n = len(lines)
+    section = f"(整个文件{f'，前 {_FILE_MAX_LINES} 行' if truncated else ''})"
+    hunk = Hunk(id=f"{rel_path}::file", file_path=rel_path, old_start=1, old_count=n,
+                new_start=1, new_count=n, section=section, lines=lines)
+    fd = FileDiff(path=rel_path, old_path=rel_path, change_type="modified", hunks=[hunk])
+    return DiffSet(files=[fd], repo_path=repo_path, source_desc=f"file: {rel_path}")

@@ -16,7 +16,14 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from gaze.agent.events import AgentEvent
-from gaze.diff import get_commit_diff, get_commits, get_git_diff, parse_unified_diff
+from gaze.diff import (
+    file_as_diffset,
+    get_commit_diff,
+    get_commits,
+    get_git_diff,
+    list_files,
+    parse_unified_diff,
+)
 from gaze.diff.model import DiffSet
 from gaze.llm import llm_stats
 from gaze.structure import analyze_local, to_mermaid
@@ -94,6 +101,23 @@ def api_load_diff(r: RepoReq):
 @app.post("/api/paste")
 def api_paste(r: PasteReq):
     return _store(parse_unified_diff(r.text, repo_path="", source_desc="pasted diff"))
+
+
+class OpenFileReq(BaseModel):
+    repo: str
+    path: str
+
+
+@app.post("/api/file-tree")
+def api_file_tree(r: RepoReq):
+    """列出项目文件(供前端建可点击文件树)。"""
+    return {"files": list_files(r.repo)}
+
+
+@app.post("/api/open-file")
+def api_open_file(r: OpenFileReq):
+    """打开整个文件来带读(包装成全 context 的单 hunk diffset,复用带读机制)。"""
+    return _store(file_as_diffset(r.repo, r.path))
 
 
 @app.post("/api/structure")

@@ -145,7 +145,7 @@ def project_tree(repo_path: str, max_lines: int = 200) -> str:
         return ""
     try:
         proc = subprocess.run(
-            ["git", "-C", repo_path, "ls-files"],
+            ["git", "-c", "core.quotepath=false", "-C", repo_path, "ls-files"],
             capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=20,
         )
     except (FileNotFoundError, subprocess.TimeoutExpired, OSError):
