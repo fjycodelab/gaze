@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import ast
 import os
+import subprocess
 from dataclasses import dataclass, field
 
 
@@ -132,4 +133,47 @@ def to_mermaid(g: LocalGraph) -> str:
         "classDef external fill:#f0f0f0,stroke:#bbb,color:#666",
         "classDef func fill:#dbeafe,stroke:#3b6cf0,color:#000",
     ]
+    return "\n".join(lines)
+
+
+def project_tree(repo_path: str, max_lines: int = 200) -> str:
+    """项目文件树概览(git ls-files → 缩进树)——全局导读用它当「地图」。
+
+    非 git / 空 / 失败 → 空串(调用方据此降级)。目录优先、按字母排序,超 max_lines 截断。
+    """
+    if not repo_path:
+        return ""
+    try:
+        proc = subprocess.run(
+            ["git", "-C", repo_path, "ls-files"],
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=20,
+        )
+    except (FileNotFoundError, subprocess.TimeoutExpired, OSError):
+        return ""
+    if proc.returncode != 0:
+        return ""
+    files = [f for f in proc.stdout.splitlines() if f.strip()]
+    if not files:
+        return ""
+
+    tree: dict = {}
+    for f in files:
+        node = tree
+        for part in f.split("/"):
+            node = node.setdefault(part, {})
+
+    lines: list[str] = []
+
+    def render(node: dict, prefix: str = "") -> None:
+        for name in sorted(node, key=lambda k: (not node[k], k.lower())):  # 目录优先
+            if len(lines) >= max_lines:
+                return
+            is_dir = bool(node[name])
+            lines.append(f"{prefix}{name}{'/' if is_dir else ''}")
+            if is_dir:
+                render(node[name], prefix + "  ")
+
+    render(tree)
+    if len(lines) >= max_lines:
+        lines.append("…(文件较多，已截断)")
     return "\n".join(lines)

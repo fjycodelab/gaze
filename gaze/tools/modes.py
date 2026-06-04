@@ -12,6 +12,7 @@ import re
 from gaze.agent import AgentTools, GuidedSession, run_agent
 from gaze.agent.events import AgentEvent
 from gaze.diff.model import DiffSet, TriageItem
+from gaze.structure import project_tree
 
 _PROMPTS = pathlib.Path(__file__).resolve().parents[2] / "prompts"
 
@@ -176,15 +177,23 @@ def start_critique_session(diffset: DiffSet, hunk_id: str) -> "GuidedSession | N
 
 
 def start_global_session(diffset: DiffSet, hunk_id: str) -> "GuidedSession | None":
-    """全局机理导读:通读所在文件,从宏观讲整个模块怎么运作(区别于逐行专注档)。"""
+    """全局机理导读:像导游展开地图——先讲整个项目全貌,再不断缩小到本次改动的位置。"""
     h = diffset.get_hunk(hunk_id)
     if h is None:
         return None
+    tree = project_tree(diffset.repo_path) if diffset.repo_path else ""
+    tree_block = (
+        f"\n项目文件树(地图·概览):\n{tree}\n" if tree
+        else "\n(此 diff 无关联仓库,拿不到项目树;请基于改动本身做尽量宏观的说明。)\n"
+    )
     opening = (
         f"仓库: {diffset.repo_path}\n"
+        f"{tree_block}\n"
         f"本次改动涉及文件: {h.file_path}\n"
         f"改动的那一段(供你定位):\n\n{h.to_text()}\n\n"
-        f"请做【全局机理导读】:先 read_file 通读 `{h.file_path}`，再从宏观带我理解这个模块"
-        "整体怎么运作,每次只讲一步。最后把这次改动放进全局图里定位。"
+        "请做【全局机理导读】:像导游介绍景点——先用上面的项目文件树把整个项目这张'地图'"
+        "讲清楚(整体是做什么的、分成哪几大块、入口在哪、大致架构),再带我一步步'走近',"
+        f"缩小到本次改动的文件 `{h.file_path}` 在地图上的位置(属于哪块、起什么作用),"
+        "最后落到这次具体改动。每次只讲一步,从大到小、不断缩小。"
     )
     return GuidedSession(_load("mentor_global"), opening, AgentTools(diffset.repo_path))

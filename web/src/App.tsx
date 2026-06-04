@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react'
 import {
-  Alert, AppShell, Badge, Button, Card, Collapse, Grid, Group, ScrollArea,
-  Stack, Tabs, Text, TextInput, Textarea, Title,
+  ActionIcon, AppShell, Badge, Burger, Button, Collapse, Group, ScrollArea,
+  Stack, Tabs, Text, TextInput, Textarea, Title, Tooltip,
 } from '@mantine/core'
+import { useDisclosure } from '@mantine/hooks'
 import * as api from './api'
 import type { AgentEv, Commit, DiffSet, TriageItem } from './types'
 import CommitTree from './components/CommitTree'
@@ -10,20 +11,30 @@ import HunkList from './components/HunkList'
 import DiffView from './components/DiffView'
 import StructureGraph from './components/StructureGraph'
 import ReadingPanel from './components/ReadingPanel'
+import VSplit from './components/VSplit'
+
+const RISK_COLOR: Record<string, string> = { high: 'red', medium: 'orange', low: 'green' }
+
+type Source =
+  | { kind: 'diff'; repo: string; ref: string }
+  | { kind: 'commit'; repo: string; hash: string }
+  | { kind: 'paste'; text: string }
 
 export default function App() {
+  const [navOpened, { toggle: toggleNav }] = useDisclosure(true)
+  const [navCollapsed, setNavCollapsed] = useState(false)
+  const [loadOpen, setLoadOpen] = useState(true)
+
   const [repo, setRepo] = useState('')
   const [ref, setRef] = useState('')
   const [pasteText, setPasteText] = useState('')
-  const [showPaste, setShowPaste] = useState(false)
-
   const [commits, setCommits] = useState<Commit[]>([])
   const [currentCommit, setCurrentCommit] = useState<string | null>(null)
   const [diffset, setDiffset] = useState<DiffSet | null>(null)
+  const [source, setSource] = useState<Source | null>(null)
   const [items, setItems] = useState<Record<string, TriageItem>>({})
   const [selected, setSelected] = useState<string | null>(null)
   const [struct, setStruct] = useState<{ mermaid: string; note: string } | null>(null)
-
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [triageRunning, setTriageRunning] = useState(false)
@@ -48,140 +59,169 @@ export default function App() {
     return () => { alive = false }
   }, [selected, diffset])
 
-  function applyDiffset(ds: DiffSet) {
-    setDiffset(ds); setItems({}); setSelected(null); setStruct(null)
+  function applyDiffset(ds: DiffSet, src: Source) {
+    setDiffset(ds); setSource(src); setItems({})
+    setSelected(ds.hunks[0]?.id ?? null)  // 自动选第一个,主区立刻有内容
+    setStruct(null); setLoadOpen(false)   // 加载后收起加载区,让出空间
   }
 
   async function guard(fn: () => Promise<void>) {
     setError(''); setBusy(true)
     try { await fn() } catch (e) { setError(String((e as Error).message || e)) } finally { setBusy(false) }
   }
-
   const doLoadCommits = () => guard(async () => {
     if (!repo.trim()) throw new Error('请填仓库路径')
-    const { commits } = await api.loadCommits(repo.trim(), ref)
-    setCommits(commits); setCurrentCommit(null)
+    setCommits((await api.loadCommits(repo.trim(), ref)).commits); setCurrentCommit(null)
   })
   const doLoadDiff = () => guard(async () => {
     if (!repo.trim()) throw new Error('请填仓库路径')
-    setCurrentCommit(null); applyDiffset(await api.loadDiff(repo.trim(), ref))
+    setCurrentCommit(null)
+    applyDiffset(await api.loadDiff(repo.trim(), ref), { kind: 'diff', repo: repo.trim(), ref })
   })
   const doPaste = () => guard(async () => {
     if (!pasteText.trim()) throw new Error('粘贴框是空的')
-    setCurrentCommit(null); applyDiffset(await api.pasteDiff(pasteText))
+    setCurrentCommit(null)
+    applyDiffset(await api.pasteDiff(pasteText), { kind: 'paste', text: pasteText })
   })
   const pickCommit = (hash: string) => guard(async () => {
-    setCurrentCommit(hash); applyDiffset(await api.commitDiff(repo.trim(), hash))
+    setCurrentCommit(hash)
+    applyDiffset(await api.commitDiff(repo.trim(), hash), { kind: 'commit', repo: repo.trim(), hash })
   })
+
+  // 会话过期(后端重启丢了内存 diffset)时,用记住的 source 自动重载。
+  async function reloadDiffset(): Promise<DiffSet | null> {
+    if (!source) return null
+    let ds: DiffSet
+    if (source.kind === 'commit') ds = await api.commitDiff(source.repo, source.hash)
+    else if (source.kind === 'diff') ds = await api.loadDiff(source.repo, source.ref)
+    else ds = await api.pasteDiff(source.text)
+    setDiffset(ds)
+    return ds
+  }
+  async function onExpired() {
+    setError('会话已过期（服务可能重启过），已自动重新加载，请再点一次刚才的操作。')
+    await reloadDiffset().catch(() => {})
+  }
 
   async function runTriage() {
     if (!diffset) return
     setTriageRunning(true); setTriageEvents([])
+    let expired = false
     const acc: AgentEv[] = []
     await api.runWs({ action: 'triage', diffset_id: diffset.diffset_id }, {
       onEvent: (e) => { acc.push(e); setTriageEvents([...acc]) },
-      onTriage: (list) => {
-        const m: Record<string, TriageItem> = {}
-        list.forEach((it) => { m[it.hunk_id] = it })
-        setItems(m)
-      },
-      onError: (m) => setError(m),
+      onTriage: (list) => { const m: Record<string, TriageItem> = {}; list.forEach((it) => { m[it.hunk_id] = it }); setItems(m) },
+      onError: (m) => { if (m.includes('diffset')) expired = true; else setError(m) },
     })
+    if (expired) await onExpired()
     setTriageRunning(false)
   }
 
   const selHunk = diffset?.hunks.find((h) => h.id === selected) || null
+  const selItem = selHunk ? items[selHunk.id] : undefined
 
   return (
-    <AppShell header={{ height: 56 }} padding="md">
+    <AppShell
+      header={{ height: 52 }}
+      navbar={{ width: 340, breakpoint: 'sm', collapsed: { mobile: !navOpened, desktop: navCollapsed } }}
+      padding="md"
+    >
       <AppShell.Header>
-        <Group h="100%" px="md" justify="space-between">
-          <Group gap="xs">
-            <Title order={3} c="indigo.4">gaze</Title>
-            <Text size="sm" c="dimmed">看进去 · 陪你一步步读懂每一处改动</Text>
+        <Group h="100%" px="md" gap="sm" wrap="nowrap">
+          <Burger opened={navOpened} onClick={toggleNav} hiddenFrom="sm" size="sm" />
+          <Tooltip label={navCollapsed ? '展开侧栏' : '收起侧栏'}>
+            <ActionIcon variant="subtle" visibleFrom="sm" onClick={() => setNavCollapsed((v) => !v)}>
+              {navCollapsed ? '»' : '«'}
+            </ActionIcon>
+          </Tooltip>
+          <Title order={4} c="indigo.4">gaze</Title>
+          {diffset && <Text size="xs" c="dimmed" visibleFrom="sm">{diffset.source_desc} · {diffset.hunks.length} hunks</Text>}
+          <Group ml="auto" gap="sm" wrap="nowrap">
+            {error && <Text size="xs" c="red" lineClamp={1} maw={420}>{error}</Text>}
+            <Text size="xs" c="dimmed">LLM {stats.calls} · {stats.tok_in}/{stats.tok_out}</Text>
           </Group>
-          <Text size="xs" c="dimmed">LLM {stats.calls} calls · in {stats.tok_in} / out {stats.tok_out} tok</Text>
         </Group>
       </AppShell.Header>
 
-      <AppShell.Main>
-        <Stack gap="md">
-          <Card withBorder padding="sm">
-            <Text fw={600} mb={6}>1) 加载 diff</Text>
-            <Group align="flex-end">
-              <TextInput label="仓库路径" value={repo} onChange={(e) => setRepo(e.currentTarget.value)} style={{ width: 340 }} />
-              <TextInput label="ref（留空=工作区 vs HEAD；或 main..HEAD）" value={ref} onChange={(e) => setRef(e.currentTarget.value)} style={{ width: 300 }} />
-              <Button variant="light" loading={busy} onClick={doLoadCommits}>📜 加载提交历史</Button>
-              <Button loading={busy} onClick={doLoadDiff}>加载当前 diff</Button>
-              <Button variant="subtle" onClick={() => setShowPaste((v) => !v)}>粘贴 diff</Button>
+      <AppShell.Navbar p="sm">
+        <ScrollArea h="100%" type="hover">
+          <Stack gap="sm">
+            <Group justify="space-between">
+              <Text fw={600} size="sm">加载 diff</Text>
+              <Button size="compact-xs" variant="subtle" onClick={() => setLoadOpen((v) => !v)}>{loadOpen ? '收起' : '展开'}</Button>
             </Group>
-            <Collapse in={showPaste}>
-              <Group align="flex-end" mt="sm">
-                <Textarea placeholder="粘贴 unified diff…" value={pasteText} onChange={(e) => setPasteText(e.currentTarget.value)} autosize minRows={3} style={{ flex: 1, fontFamily: 'monospace' }} />
-                <Button variant="light" onClick={doPaste}>解析</Button>
-              </Group>
-            </Collapse>
-            {error && <Alert color="red" mt="sm" title="出错" withCloseButton onClose={() => setError('')}>{error}</Alert>}
-          </Card>
-
-          {commits.length > 0 && (
-            <Card withBorder padding="sm">
-              <Text fw={600} mb={4}>提交历史（点一个节点看它的 diff）</Text>
-              <CommitTree commits={commits} current={currentCommit} onPick={pickCommit} />
-            </Card>
-          )}
-
-          <Grid>
-            <Grid.Col span={{ base: 12, md: 4 }}>
-              <Card withBorder padding="sm">
-                <Group justify="space-between" mb={6}>
-                  <Text fw={600}>2) Hunk 列表</Text>
-                  <Button size="xs" loading={triageRunning} disabled={!diffset} onClick={runTriage}>⚖ Triage 分诊</Button>
+            <Collapse in={loadOpen}>
+              <Stack gap="xs">
+                <TextInput size="xs" label="仓库路径" value={repo} onChange={(e) => setRepo(e.currentTarget.value)} />
+                <TextInput size="xs" label="ref（留空=工作区；或 main..HEAD）" value={ref} onChange={(e) => setRef(e.currentTarget.value)} />
+                <Group gap="xs" grow>
+                  <Button size="xs" variant="light" loading={busy} onClick={doLoadCommits}>📜 提交历史</Button>
+                  <Button size="xs" loading={busy} onClick={doLoadDiff}>加载 diff</Button>
                 </Group>
-                {diffset && (
-                  <Text size="xs" c="dimmed" mb={6}>
-                    {diffset.source_desc} · {diffset.n_files} 文件 · {diffset.hunks.length} hunks · +{diffset.total_added}/-{diffset.total_removed}
-                  </Text>
-                )}
-                {diffset
-                  ? <HunkList diffset={diffset} items={items} selected={selected} onSelect={setSelected} />
-                  : <Text c="dimmed" size="sm">← 先加载 diff（或选一个提交节点）</Text>}
-              </Card>
-            </Grid.Col>
+                <Textarea size="xs" placeholder="或粘贴 unified diff…" value={pasteText} onChange={(e) => setPasteText(e.currentTarget.value)} autosize minRows={2} maxRows={6} styles={{ input: { fontFamily: 'monospace' } }} />
+                <Button size="xs" variant="light" onClick={doPaste}>解析粘贴</Button>
+              </Stack>
+            </Collapse>
 
-            <Grid.Col span={{ base: 12, md: 8 }}>
-              <Card withBorder padding="sm" mih="60vh">
-                {triageRunning ? (
-                  <Stack gap={4}>
-                    <Text fw={600}>⚖ 正在分诊所有 hunk…</Text>
-                    {triageEvents.map((e, i) => <TriageEv key={i} e={e} />)}
-                  </Stack>
-                ) : selHunk ? (
-                  <Stack gap="xs">
-                    <Text fw={700}>{selHunk.file_path}</Text>
-                    {selHunk.section && <Text size="xs" c="dimmed" style={{ fontFamily: 'monospace' }}>{selHunk.section}</Text>}
-                    <Tabs defaultValue="diff" keepMounted={false}>
-                      <Tabs.List>
-                        <Tabs.Tab value="diff">Diff</Tabs.Tab>
-                        <Tabs.Tab value="graph">🕸 关系图</Tabs.Tab>
-                      </Tabs.List>
-                      <Tabs.Panel value="diff" pt="xs"><DiffView hunk={selHunk} /></Tabs.Panel>
-                      <Tabs.Panel value="graph" pt="xs">
-                        {struct?.mermaid
-                          ? <StructureGraph code={struct.mermaid} />
-                          : <Text c="dimmed" size="sm">{struct?.note || '（无结构图）'}</Text>}
-                        {struct?.mermaid && struct.note && <Text c="dimmed" size="xs" mt={4}>{struct.note}</Text>}
-                      </Tabs.Panel>
-                    </Tabs>
-                    <ReadingPanel key={selHunk.id} diffset={diffset!} hunk={selHunk} />
-                  </Stack>
-                ) : (
-                  <Text c="dimmed" size="sm">← 选一个 hunk，开始代码领读</Text>
-                )}
-              </Card>
-            </Grid.Col>
-          </Grid>
-        </Stack>
+            {commits.length > 0 && (
+              <>
+                <Text fw={600} size="sm">提交历史</Text>
+                <CommitTree commits={commits} current={currentCommit} onPick={pickCommit} />
+              </>
+            )}
+
+            <Group justify="space-between">
+              <Text fw={600} size="sm">Hunks{diffset ? ` (${diffset.hunks.length})` : ''}</Text>
+              <Button size="compact-xs" loading={triageRunning} disabled={!diffset} onClick={runTriage}>⚖ 分诊</Button>
+            </Group>
+            {diffset
+              ? <HunkList diffset={diffset} items={items} selected={selected} onSelect={setSelected} />
+              : <Text size="xs" c="dimmed">← 先加载 diff</Text>}
+          </Stack>
+        </ScrollArea>
+      </AppShell.Navbar>
+
+      <AppShell.Main>
+        {triageRunning ? (
+          <Stack gap={4}>
+            <Text fw={600}>⚖ 正在分诊所有 hunk…</Text>
+            {triageEvents.map((e, i) => <TriageEv key={i} e={e} />)}
+          </Stack>
+        ) : selHunk && diffset ? (
+          <div style={{ height: 'calc(100vh - 52px - 32px)', display: 'flex', flexDirection: 'column' }}>
+            <Group gap="xs" align="center" mb={4} wrap="nowrap">
+              <Text fw={700} size="lg" truncate>{selHunk.file_path}</Text>
+              {selItem && <Badge color={RISK_COLOR[selItem.risk]} variant="light">{selItem.category}</Badge>}
+              <Text size="xs" c="dimmed" style={{ flexShrink: 0 }}>+{selHunk.added}/-{selHunk.removed}</Text>
+              {selHunk.section && <Text size="xs" c="dimmed" ff="monospace" truncate>{selHunk.section}</Text>}
+            </Group>
+            <div style={{ flex: 1, minHeight: 0 }}>
+              <VSplit
+                initial={340}
+                top={
+                  <Tabs defaultValue="diff" keepMounted={false}>
+                    <Tabs.List>
+                      <Tabs.Tab value="diff">Diff</Tabs.Tab>
+                      <Tabs.Tab value="graph">🕸 关系图</Tabs.Tab>
+                    </Tabs.List>
+                    <Tabs.Panel value="diff" pt="xs"><DiffView hunk={selHunk} /></Tabs.Panel>
+                    <Tabs.Panel value="graph" pt="xs">
+                      {struct?.mermaid
+                        ? <StructureGraph code={struct.mermaid} />
+                        : <Text size="sm" c="dimmed">{struct?.note || '（无结构图）'}</Text>}
+                    </Tabs.Panel>
+                  </Tabs>
+                }
+                bottom={<ReadingPanel key={selHunk.id} diffset={diffset} hunk={selHunk} onExpired={onExpired} />}
+              />
+            </div>
+          </div>
+        ) : (
+          <Stack align="center" justify="center" h="70vh" gap="xs">
+            <Text style={{ fontSize: 40 }}>👁</Text>
+            <Text c="dimmed">在左侧加载 diff，选一个 hunk，开始代码领读</Text>
+          </Stack>
+        )}
       </AppShell.Main>
     </AppShell>
   )

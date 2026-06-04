@@ -16,7 +16,7 @@ const PHASE_BADGE: Record<Exclude<Phase, 'idle'>, { label: string; color: string
   critiquing: { label: '专注 · 弊端审视', color: 'orange' },
 }
 
-export default function ReadingPanel({ diffset, hunk }: { diffset: DiffSet; hunk: Hunk }) {
+export default function ReadingPanel({ diffset, hunk, onExpired }: { diffset: DiffSet; hunk: Hunk; onExpired?: () => void }) {
   const [phase, setPhase] = useState<Phase>('idle')
   const [steps, setSteps] = useState<Step[]>([])
   const [events, setEvents] = useState<AgentEv[]>([])
@@ -35,7 +35,14 @@ export default function ReadingPanel({ diffset, hunk }: { diffset: DiffSet; hunk
         {
           onEvent: (e) => { acc.push(e); setEvents([...acc]) },
           onStep: (t) => setSteps((s) => [...s, { role: 'mentor', text: t }]),
-          onError: (m) => setSteps((s) => [...s, { role: 'mentor', text: '⚠️ ' + m }]),
+          onError: (m) => {
+            if (m.includes('diffset')) {
+              onExpired?.()
+              setSteps((s) => [...s, { role: 'mentor', text: '⚠️ 会话已过期（服务可能重启），已自动重载，请再点一次刚才的按钮。' }])
+            } else {
+              setSteps((s) => [...s, { role: 'mentor', text: '⚠️ ' + m }])
+            }
+          },
         },
       )
     } catch {
@@ -56,14 +63,14 @@ export default function ReadingPanel({ diffset, hunk }: { diffset: DiffSet; hunk
 
   if (phase === 'idle') {
     return (
-      <Stack gap="sm" mt="md">
-        <Text fw={600} size="sm">选一种领读方式</Text>
+      <Stack gap="sm" h="100%" justify="center" align="center" p="md">
+        <Text fw={600}>选一种领读方式</Text>
         <Group>
           <Button variant="light" color="teal" onClick={startGlobal}>🌍 全局机理导读</Button>
           <Button onClick={startReading}>🔬 专注逐行细读</Button>
         </Group>
-        <Text c="dimmed" size="xs">
-          全局：先搞懂这个文件 / 模块整体是怎么运作的（宏观）。
+        <Text c="dimmed" size="xs" ta="center" maw={520}>
+          全局：先搞懂这个文件 / 模块整体怎么运作（宏观）。
           专注：盯着这块改动逐段逐行读（微观），读懂后还能继续看它有什么弊端。
           两档都是一步一停、可随时追问。
         </Text>
@@ -74,14 +81,14 @@ export default function ReadingPanel({ diffset, hunk }: { diffset: DiffSet; hunk
   const badge = PHASE_BADGE[phase]
 
   return (
-    <Stack gap="sm" mt="md">
-      <Group gap="xs">
+    <div style={{ display: 'flex', flexDirection: 'column', height: '100%', gap: 8 }}>
+      <Group gap="xs" style={{ flexShrink: 0 }}>
         <Badge variant="light" color={badge.color} size="lg">{badge.label}</Badge>
         <Button size="compact-xs" variant="subtle" color="gray"
           onClick={() => { setPhase('idle'); setSteps([]); setEvents([]) }}>↩ 换档</Button>
       </Group>
 
-      <ScrollArea.Autosize mah="42vh">
+      <ScrollArea style={{ flex: 1, minHeight: 0 }} type="auto">
         <Stack gap={8} p="xs" style={{ background: 'var(--mantine-color-dark-8)', borderRadius: 8 }}>
           {steps.map((s, i) =>
             s.role === 'divider' ? (
@@ -106,17 +113,17 @@ export default function ReadingPanel({ diffset, hunk }: { diffset: DiffSet; hunk
             <Group gap={6}><Loader size="xs" /><Text size="sm" c="dimmed">领读中…</Text></Group>
           )}
         </Stack>
-      </ScrollArea.Autosize>
+      </ScrollArea>
 
-      <Collapse in={events.length > 0}>
-        <Paper withBorder p="xs" radius="md" style={{ background: 'var(--mantine-color-dark-8)' }}>
+      <Collapse in={events.length > 0} style={{ flexShrink: 0 }}>
+        <Paper withBorder p="xs" radius="md" style={{ background: 'var(--mantine-color-dark-8)', maxHeight: 160, overflow: 'auto' }}>
           <Text size="xs" c="dimmed" mb={4}>领读过程（它读了什么 / 跑了什么）</Text>
           <Stack gap={2}>{events.map((e, i) => <EventLine key={i} e={e} />)}</Stack>
         </Paper>
       </Collapse>
 
       {!busy && (
-        <Group gap="xs">
+        <Group gap="xs" style={{ flexShrink: 0 }}>
           <Button size="xs" onClick={() => step(act, '继续', '懂了，继续')}>✅ 懂了，继续</Button>
           <Button size="xs" variant="default"
             onClick={() => step(act, '这步我没太懂，请换个更简单的角度或打个比方再讲一遍', '没懂，换种讲法')}>🤔 没懂</Button>
@@ -136,16 +143,16 @@ export default function ReadingPanel({ diffset, hunk }: { diffset: DiffSet; hunk
       )}
 
       {!busy && (
-        <Group gap="xs" align="flex-end">
+        <Group gap="xs" align="flex-end" style={{ flexShrink: 0 }}>
           <Textarea
-            placeholder="问一个问题 / 追问…" value={q} autosize minRows={1} style={{ flex: 1 }}
+            placeholder="问一个问题 / 追问…" value={q} autosize minRows={1} maxRows={4} style={{ flex: 1 }}
             onChange={(e) => setQ(e.currentTarget.value)}
           />
           <Button size="sm" variant="light" disabled={!q.trim()}
             onClick={() => { const t = q.trim(); setQ(''); void step(act, t, '我问：' + t) }}>问</Button>
         </Group>
       )}
-    </Stack>
+    </div>
   )
 }
 

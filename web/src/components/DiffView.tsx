@@ -46,7 +46,7 @@ export default function DiffView({ hunk }: { hunk: Hunk }) {
   return (
     <div style={{
       fontFamily: 'JetBrains Mono, Consolas, monospace', fontSize: 12.5, lineHeight: 1.55,
-      background: '#0d1117', borderRadius: 8, overflow: 'auto', maxHeight: 360,
+      background: '#0d1117', borderRadius: 8, overflow: 'auto',
       padding: '8px 0', border: '1px solid #30363d',
     }}>
       {rows}

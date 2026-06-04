@@ -6,6 +6,11 @@
 先支持 Python(ast);多语言后续可换 tree-sitter(同一 analyze_local 接口,不绑死)。
 """
 
-from .analyzer import GraphEdge, GraphNode, LocalGraph, analyze_local, to_mermaid
+from .analyzer import (
+    GraphEdge, GraphNode, LocalGraph, analyze_local, project_tree, to_mermaid,
+)
 
-__all__ = ["GraphNode", "GraphEdge", "LocalGraph", "analyze_local", "to_mermaid"]
+__all__ = [
+    "GraphNode", "GraphEdge", "LocalGraph",
+    "analyze_local", "to_mermaid", "project_tree",
+]
