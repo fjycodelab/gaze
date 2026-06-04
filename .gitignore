@@ -54,3 +54,11 @@ desktop.ini
 .gaze/               # local workspace / session state
 out/                 # experiment / benchmark output
 scratch/             # personal scratch files
+
+# Node / 前端
+web/node_modules/
+web/dist/
+# vite build 产物(从源码 build,不入库)
+gaze/server/static/
+*.tsbuildinfo
+.vite/

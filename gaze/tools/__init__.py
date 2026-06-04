@@ -12,9 +12,10 @@ from .modes import (
     negative_space,
     start_read_session,
     start_critique_session,
+    start_global_session,
 )
 
 __all__ = [
     "triage", "explain", "probe", "demo", "negative_space",
-    "start_read_session", "start_critique_session",
+    "start_read_session", "start_critique_session", "start_global_session",
 ]

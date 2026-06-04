@@ -173,3 +173,18 @@ def start_critique_session(diffset: DiffSet, hunk_id: str) -> "GuidedSession | N
         "我已经理解了它的功能。现在请带我逐步看它值得警惕的地方,每次只讲一个问题,先讲最危险的那个。"
     )
     return GuidedSession(_load("critique"), opening, AgentTools(diffset.repo_path))
+
+
+def start_global_session(diffset: DiffSet, hunk_id: str) -> "GuidedSession | None":
+    """全局机理导读:通读所在文件,从宏观讲整个模块怎么运作(区别于逐行专注档)。"""
+    h = diffset.get_hunk(hunk_id)
+    if h is None:
+        return None
+    opening = (
+        f"仓库: {diffset.repo_path}\n"
+        f"本次改动涉及文件: {h.file_path}\n"
+        f"改动的那一段(供你定位):\n\n{h.to_text()}\n\n"
+        f"请做【全局机理导读】:先 read_file 通读 `{h.file_path}`，再从宏观带我理解这个模块"
+        "整体怎么运作,每次只讲一步。最后把这次改动放进全局图里定位。"
+    )
+    return GuidedSession(_load("mentor_global"), opening, AgentTools(diffset.repo_path))
