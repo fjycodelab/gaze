@@ -1,5 +1,8 @@
 # gaze 体验原型 —— 工作提示词 (self-brief)
 
+> ⚠️ **已过时（历史存档）**：这是最早的原型纲领（当时 NiceGUI + 五功能 explain/probe/predict/negative-space）。
+> 当前真实形态（React 全栈 + 领读三档：全局机理/专注逐行/弊端审视）请看 [../README.md](../README.md) 与 [../CLAUDE.md](../CLAUDE.md)。
+>
 > 这是「跳过方法论、直接出成品」这一轮的执行纲领。正式版 gaze 仍按 CLAUDE.md 走。
 
 ## 目标

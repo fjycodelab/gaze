@@ -26,7 +26,7 @@ from gaze.diff import (
 )
 from gaze.diff.model import DiffSet
 from gaze.llm import llm_stats
-from gaze.structure import analyze_local, to_mermaid
+from gaze.structure import analyze_local, file_symbols, to_mermaid
 from gaze.tools import (
     start_critique_session,
     start_global_session,
@@ -118,6 +118,12 @@ def api_file_tree(r: RepoReq):
 def api_open_file(r: OpenFileReq):
     """打开整个文件来带读(包装成全 context 的单 hunk diffset,复用带读机制)。"""
     return _store(file_as_diffset(r.repo, r.path))
+
+
+@app.post("/api/symbols")
+def api_symbols(r: OpenFileReq):
+    """文件内函数/类定义名 → 行号(前端用于「点函数名跳到定义」)。"""
+    return {"symbols": file_symbols(r.repo, r.path)}
 
 
 @app.post("/api/structure")

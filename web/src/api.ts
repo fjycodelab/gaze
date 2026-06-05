@@ -24,6 +24,8 @@ export const getStructure = (repo: string, file: string, line_start: number, lin
   post<{ mermaid: string; note: string }>('/api/structure', { repo, file, line_start, line_end })
 export const getFileTree = (repo: string) => post<{ files: string[] }>('/api/file-tree', { repo })
 export const openFile = (repo: string, path: string) => post<DiffSet>('/api/open-file', { repo, path })
+export const getSymbols = (repo: string, path: string) =>
+  post<{ symbols: Record<string, number> }>('/api/symbols', { repo, path })
 
 export interface WsHandlers {
   onEvent?: (e: AgentEv) => void

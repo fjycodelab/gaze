@@ -40,6 +40,7 @@ export default function App() {
   const [items, setItems] = useState<Record<string, TriageItem>>({})
   const [selected, setSelected] = useState<string | null>(null)
   const [struct, setStruct] = useState<{ mermaid: string; note: string } | null>(null)
+  const [symbols, setSymbols] = useState<Record<string, number>>({})
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [triageRunning, setTriageRunning] = useState(false)
@@ -61,6 +62,16 @@ export default function App() {
     api.getStructure(diffset.repo_path, h.file_path, h.new_start, h.new_start + Math.max(h.new_count, 1))
       .then((s) => { if (alive) setStruct(s) })
       .catch(() => { if (alive) setStruct(null) })
+    return () => { alive = false }
+  }, [selected, diffset])
+
+  useEffect(() => {
+    const h = diffset?.hunks.find((x) => x.id === selected)
+    if (!diffset || !h || !diffset.repo_path) { setSymbols({}); return }
+    let alive = true
+    api.getSymbols(diffset.repo_path, h.file_path)
+      .then((s) => { if (alive) setSymbols(s.symbols) })
+      .catch(() => { if (alive) setSymbols({}) })
     return () => { alive = false }
   }, [selected, diffset])
 
@@ -236,7 +247,7 @@ export default function App() {
                       <Tabs.Tab value="diff">Diff</Tabs.Tab>
                       <Tabs.Tab value="graph">🕸 关系图</Tabs.Tab>
                     </Tabs.List>
-                    <Tabs.Panel value="diff" pt="xs"><DiffView hunk={selHunk} /></Tabs.Panel>
+                    <Tabs.Panel value="diff" pt="xs"><DiffView hunk={selHunk} symbols={symbols} /></Tabs.Panel>
                     <Tabs.Panel value="graph" pt="xs">
                       {struct?.mermaid
                         ? <StructureGraph code={struct.mermaid} />

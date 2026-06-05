@@ -10,7 +10,6 @@ import pathlib
 import re
 
 from gaze.agent import AgentTools, GuidedSession, run_agent
-from gaze.agent.events import AgentEvent
 from gaze.diff.model import DiffSet, TriageItem
 from gaze.structure import project_tree
 
@@ -93,60 +92,6 @@ def _extract_json_array(text: str) -> str | None:
     if start != -1 and end != -1 and end > start:
         return text[start : end + 1]
     return None
-
-
-# --------------------------------------------------- explain / probe / etc.
-def _single_hunk_task(diffset: DiffSet, hunk_id: str, extra: str = "") -> tuple[str, AgentTools] | None:
-    h = diffset.get_hunk(hunk_id)
-    if h is None:
-        return None
-    task = (
-        f"仓库: {diffset.repo_path}\n"
-        f"选中的 hunk(file: {h.file_path}, 上下文: {h.section or '无'}):\n\n{h.to_text()}\n"
-    )
-    if extra:
-        task += f"\n{extra}\n"
-    return task, AgentTools(diffset.repo_path)
-
-
-def explain(diffset: DiffSet, hunk_id: str, on_event, focus: str = "", max_turns: int = 16) -> str:
-    built = _single_hunk_task(
-        diffset, hunk_id,
-        extra=(f"用户特别想深入理解:{focus}" if focus else ""),
-    )
-    if built is None:
-        return f"[找不到 hunk: {hunk_id}]"
-    task, tools = built
-    return run_agent(system=_load("explain"), task=task, agent_tools=tools,
-                     on_event=on_event, max_turns=max_turns)
-
-
-def probe(diffset: DiffSet, hunk_id: str, on_event, max_turns: int = 18) -> str:
-    built = _single_hunk_task(diffset, hunk_id)
-    if built is None:
-        return f"[找不到 hunk: {hunk_id}]"
-    task, tools = built
-    return run_agent(system=_load("probe"), task=task, agent_tools=tools,
-                     on_event=on_event, max_turns=max_turns)
-
-
-def demo(diffset: DiffSet, hunk_id: str, on_event, max_turns: int = 18) -> str:
-    """输入输出演示:喂几组代表性输入真跑,展示输出,用户心里对照预期(替代旧 predict)。"""
-    built = _single_hunk_task(diffset, hunk_id)
-    if built is None:
-        return f"[找不到 hunk: {hunk_id}]"
-    task, tools = built
-    return run_agent(system=_load("demo"), task=task, agent_tools=tools,
-                     on_event=on_event, max_turns=max_turns)
-
-
-def negative_space(diffset: DiffSet, hunk_id: str, on_event, max_turns: int = 16) -> str:
-    built = _single_hunk_task(diffset, hunk_id)
-    if built is None:
-        return f"[找不到 hunk: {hunk_id}]"
-    task, tools = built
-    return run_agent(system=_load("negative_space"), task=task, agent_tools=tools,
-                     on_event=on_event, max_turns=max_turns)
 
 
 # --------------------------------------------------- 导师带读 session 工厂

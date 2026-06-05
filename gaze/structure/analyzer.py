@@ -177,3 +177,20 @@ def project_tree(repo_path: str, max_lines: int = 200) -> str:
     if len(lines) >= max_lines:
         lines.append("…(文件较多，已截断)")
     return "\n".join(lines)
+
+
+def file_symbols(repo_path: str, file_path: str) -> dict:
+    """文件内函数/类定义名 → 定义行号(供「点函数名跳到定义」)。非 py / 失败 → {}。"""
+    full = os.path.join(repo_path, file_path) if repo_path else file_path
+    if not (full.endswith(".py") and os.path.isfile(full)):
+        return {}
+    try:
+        with open(full, encoding="utf-8", errors="replace") as f:
+            tree = ast.parse(f.read())
+    except (SyntaxError, ValueError, OSError):
+        return {}
+    syms: dict[str, int] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            syms.setdefault(node.name, node.lineno)  # 首个定义为准
+    return syms

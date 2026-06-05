@@ -7,10 +7,10 @@
 """
 
 from .analyzer import (
-    GraphEdge, GraphNode, LocalGraph, analyze_local, project_tree, to_mermaid,
+    GraphEdge, GraphNode, LocalGraph, analyze_local, file_symbols, project_tree, to_mermaid,
 )
 
 __all__ = [
     "GraphNode", "GraphEdge", "LocalGraph",
-    "analyze_local", "to_mermaid", "project_tree",
+    "analyze_local", "to_mermaid", "project_tree", "file_symbols",
 ]

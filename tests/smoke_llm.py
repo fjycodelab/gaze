@@ -1,7 +1,4 @@
-"""端到端 smoke —— 真调 LLM,验证 agent loop + 工具 + triage JSON 解析 + explain 流式。
-
-会消耗少量 token。跑法: <gaze-python> tests/smoke_llm.py
-"""
+"""端到端 smoke —— 真调 LLM,验证 triage + 领读 session。跑法: <gaze-python> tests/smoke_llm.py"""
 import pathlib
 import sys
 import tempfile
@@ -10,7 +7,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 from gaze.diff import parse_unified_diff  # noqa: E402
 from gaze.llm import llm_stats  # noqa: E402
-from gaze.tools import explain, triage  # noqa: E402
+from gaze.tools import start_read_session, triage  # noqa: E402
 
 SAMPLE = """diff --git a/auth.py b/auth.py
 --- a/auth.py
@@ -31,8 +28,6 @@ def on_event(ev) -> None:
     elif ev.kind == "tool_result":
         first = (ev.text.strip().splitlines() or ["(empty)"])[0]
         print(f"    [<-]  {first[:80]}")
-    elif ev.kind == "thought":
-        print(f"    [think] {ev.text[:100].strip()}")
     elif ev.kind in ("status", "error"):
         print(f"    [{ev.kind}] {ev.text}")
 
@@ -45,23 +40,22 @@ def main() -> None:
 
     print("=== TRIAGE (real LLM) ===")
     items = triage(ds, on_event)
-    print("\n  -- triage result --")
     for it in items:
         print(f"  {it.risk:6} {it.category:12} {it.hunk_id}  | {it.reason}")
     assert items, "triage 返回空"
     assert all(it.hunk_id in {h.id for h in hunks} for it in items), "triage hunk_id 不匹配"
     print(f"  [OK] triage 返回 {len(items)} 项\n")
 
-    print("=== EXPLAIN (real LLM, hunk 0) ===")
-    text = explain(ds, hunks[0].id, on_event)
-    print("\n  -- explain result (前 300 字) --")
+    print("=== 领读 read session · 第一步 (real LLM) ===")
+    sess = start_read_session(ds, hunks[0].id)
+    assert sess is not None
+    text = sess.step("", on_event)
     print("  " + text[:300].replace("\n", "\n  "))
-    assert len(text) > 30, "explain 结果太短"
-    print(f"\n  [OK] explain 返回 {len(text)} 字")
+    assert len(text) > 30, "领读首步结果太短"
+    print(f"\n  [OK] 领读首步返回 {len(text)} 字")
 
     s = llm_stats()
-    print(f"\n[OK] E2E SMOKE PASSED | LLM {s['calls']} calls, "
-          f"in {s['tok_in']} / out {s['tok_out']} tok")
+    print(f"\n[OK] E2E SMOKE PASSED | LLM {s['calls']} calls, in {s['tok_in']} / out {s['tok_out']} tok")
 
 
 if __name__ == "__main__":
