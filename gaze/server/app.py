@@ -30,6 +30,7 @@ from gaze.structure import analyze_local, file_symbols, to_mermaid
 from gaze.tools import (
     start_critique_session,
     start_global_session,
+    start_overview_session,
     start_read_session,
     triage,
 )
@@ -174,6 +175,25 @@ async def _handle(websocket: WebSocket, msg: dict, loop) -> None:
             "tool": ev.tool_name, "input": (ev.short_input(120) if ev.tool_input else ""),
             "ok": ev.ok,
         })
+
+    # 「从哪开始读」项目级导读:不依赖 diffset,单独先处理。
+    if action == "overview_step":
+        repo = msg.get("repo", "")
+        key = f"overview:{repo}"
+        if msg.get("restart"):
+            _SESSIONS.pop(key, None)
+        sess = _SESSIONS.get(key)
+        if sess is None:
+            sess = start_overview_session(repo)
+            if sess is None:
+                await websocket.send_json({"type": "error", "message": "无法开始（缺仓库路径）"})
+                return
+            _SESSIONS[key] = sess
+        fut = loop.run_in_executor(None, lambda: sess.step(msg.get("user_msg", ""), on_event))
+        await _pump(websocket, q, fut)
+        await websocket.send_json({"type": "step", "text": fut.result()})
+        await websocket.send_json({"type": "done"})
+        return
 
     ds = _DIFFSETS.get(msg.get("diffset_id", ""))
     if ds is None:

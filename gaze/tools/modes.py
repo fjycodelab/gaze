@@ -142,3 +142,18 @@ def start_global_session(diffset: DiffSet, hunk_id: str) -> "GuidedSession | Non
         "最后落到这次具体改动。每次只讲一步,从大到小、不断缩小。"
     )
     return GuidedSession(_load("mentor_global"), opening, AgentTools(diffset.repo_path))
+
+
+def start_overview_session(repo_path: str) -> "GuidedSession | None":
+    """项目级「从哪开始读」导读:不针对特定文件,规划整个项目的阅读路线。"""
+    if not repo_path:
+        return None
+    tree = project_tree(repo_path)
+    tree_block = f"\n项目文件树:\n{tree}\n" if tree else "\n(拿不到项目树。)\n"
+    opening = (
+        f"仓库: {repo_path}\n{tree_block}\n"
+        "学习者刚接触这个项目,想知道【该从哪开始读、按什么顺序读】。请像向导规划阅读路线:"
+        "先一句话说项目是干嘛的,再给出第一个该读的文件(通常是入口/主流程)和理由。"
+        "每次只推荐一站,停下等我。以代码结构为准,必要时 read_file 入口和核心文件确认。"
+    )
+    return GuidedSession(_load("mentor_overview"), opening, AgentTools(repo_path))

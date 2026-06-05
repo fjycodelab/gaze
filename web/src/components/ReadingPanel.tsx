@@ -1,27 +1,41 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   Badge, Button, Collapse, Group, Loader, Paper, ScrollArea, Stack, Text, Textarea,
 } from '@mantine/core'
 import ReactMarkdown from 'react-markdown'
 import { runWs } from '../api'
-import type { AgentEv, DiffSet, Hunk } from '../types'
+import type { AgentEv } from '../types'
 
-type Phase = 'idle' | 'global' | 'reading' | 'critiquing'
-type Action = 'global_step' | 'read_step' | 'critique_step'
+export type Target =
+  | { kind: 'hunk'; diffsetId: string; hunkId: string }
+  | { kind: 'overview'; repo: string }
+
+type Phase = 'idle' | 'global' | 'reading' | 'critiquing' | 'overview'
+type Action = 'global_step' | 'read_step' | 'critique_step' | 'overview_step'
 interface Step { role: 'you' | 'mentor' | 'divider'; text: string }
 
 const PHASE_BADGE: Record<Exclude<Phase, 'idle'>, { label: string; color: string }> = {
   global: { label: '全局 · 机理导读', color: 'teal' },
   reading: { label: '专注 · 逐行带读', color: 'indigo' },
   critiquing: { label: '专注 · 弊端审视', color: 'orange' },
+  overview: { label: '🧭 从哪开始读', color: 'grape' },
 }
 
-export default function ReadingPanel({ diffset, hunk, onExpired }: { diffset: DiffSet; hunk: Hunk; onExpired?: () => void }) {
-  const [phase, setPhase] = useState<Phase>('idle')
+export default function ReadingPanel({ target, onExpired }: { target: Target; onExpired?: () => void }) {
+  const isOverview = target.kind === 'overview'
+  const [phase, setPhase] = useState<Phase>(isOverview ? 'overview' : 'idle')
   const [steps, setSteps] = useState<Step[]>([])
   const [events, setEvents] = useState<AgentEv[]>([])
   const [busy, setBusy] = useState(false)
   const [q, setQ] = useState('')
+  const [processOpen, setProcessOpen] = useState(true)
+  const started = useRef(false)
+
+  function basePayload(): Record<string, unknown> {
+    return target.kind === 'hunk'
+      ? { diffset_id: target.diffsetId, hunk_id: target.hunkId }
+      : { repo: target.repo }
+  }
 
   async function step(action: Action, userMsg: string, display: string | null, restart = false) {
     if (busy) return
@@ -31,7 +45,7 @@ export default function ReadingPanel({ diffset, hunk, onExpired }: { diffset: Di
     const acc: AgentEv[] = []
     try {
       await runWs(
-        { action, diffset_id: diffset.diffset_id, hunk_id: hunk.id, user_msg: userMsg, restart },
+        { action, ...basePayload(), user_msg: userMsg, restart },
         {
           onEvent: (e) => { acc.push(e); setEvents([...acc]) },
           onStep: (t) => setSteps((s) => [...s, { role: 'mentor', text: t }]),
@@ -52,7 +66,19 @@ export default function ReadingPanel({ diffset, hunk, onExpired }: { diffset: Di
     }
   }
 
-  const act: Action = phase === 'critiquing' ? 'critique_step' : phase === 'global' ? 'global_step' : 'read_step'
+  // overview：挂载即自动开讲第一步（StrictMode 下用 ref 防重复）
+  useEffect(() => {
+    if (isOverview && !started.current) {
+      started.current = true
+      void step('overview_step', '', null, true)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  const act: Action = isOverview
+    ? 'overview_step'
+    : phase === 'critiquing' ? 'critique_step' : phase === 'global' ? 'global_step' : 'read_step'
+
   const startGlobal = () => { setPhase('global'); setSteps([]); void step('global_step', '', null, true) }
   const startReading = () => { setPhase('reading'); setSteps([]); void step('read_step', '', null, true) }
   const enterCritique = () => {
@@ -70,9 +96,7 @@ export default function ReadingPanel({ diffset, hunk, onExpired }: { diffset: Di
           <Button onClick={startReading}>🔬 专注逐行细读</Button>
         </Group>
         <Text c="dimmed" size="xs" ta="center" maw={520}>
-          全局：先搞懂这个文件 / 模块整体怎么运作（宏观）。
-          专注：盯着这块改动逐段逐行读（微观），读懂后还能继续看它有什么弊端。
-          两档都是一步一停、可随时追问。
+          全局：先搞懂这个文件 / 模块整体怎么运作。专注：逐段逐行读，读懂后还能看弊端。两档都一步一停、可追问。
         </Text>
       </Stack>
     )
@@ -84,8 +108,10 @@ export default function ReadingPanel({ diffset, hunk, onExpired }: { diffset: Di
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%', gap: 8 }}>
       <Group gap="xs" style={{ flexShrink: 0 }}>
         <Badge variant="light" color={badge.color} size="lg">{badge.label}</Badge>
-        <Button size="compact-xs" variant="subtle" color="gray"
-          onClick={() => { setPhase('idle'); setSteps([]); setEvents([]) }}>↩ 换档</Button>
+        {!isOverview && (
+          <Button size="compact-xs" variant="subtle" color="gray"
+            onClick={() => { setPhase('idle'); setSteps([]); setEvents([]) }}>↩ 换档</Button>
+        )}
       </Group>
 
       <ScrollArea style={{ flex: 1, minHeight: 0 }} type="auto">
@@ -95,13 +121,8 @@ export default function ReadingPanel({ diffset, hunk, onExpired }: { diffset: Di
               <Text key={i} ta="center" size="xs" c="dimmed">{s.text}</Text>
             ) : (
               <Group key={i} justify={s.role === 'you' ? 'flex-end' : 'flex-start'}>
-                <Paper
-                  p="xs" radius="lg" shadow="xs" withBorder={s.role === 'mentor'}
-                  style={{
-                    maxWidth: '88%',
-                    background: s.role === 'you' ? 'var(--mantine-color-indigo-6)' : 'var(--mantine-color-dark-6)',
-                  }}
-                >
+                <Paper p="xs" radius="lg" shadow="xs" withBorder={s.role === 'mentor'}
+                  style={{ maxWidth: '88%', background: s.role === 'you' ? 'var(--mantine-color-indigo-6)' : 'var(--mantine-color-dark-6)' }}>
                   {s.role === 'you'
                     ? <Text size="sm" c="white">{s.text}</Text>
                     : <div className="md"><ReactMarkdown>{s.text}</ReactMarkdown></div>}
@@ -115,22 +136,33 @@ export default function ReadingPanel({ diffset, hunk, onExpired }: { diffset: Di
         </Stack>
       </ScrollArea>
 
-      <Collapse in={events.length > 0} style={{ flexShrink: 0 }}>
-        <Paper withBorder p="xs" radius="md" style={{ background: 'var(--mantine-color-dark-8)', maxHeight: 160, overflow: 'auto' }}>
-          <Text size="xs" c="dimmed" mb={4}>领读过程（它读了什么 / 跑了什么）</Text>
-          <Stack gap={2}>{events.map((e, i) => <EventLine key={i} e={e} />)}</Stack>
+      {events.length > 0 && (
+        <Paper withBorder p="xs" radius="md" style={{ background: 'var(--mantine-color-dark-8)', flexShrink: 0 }}>
+          <Group justify="space-between" gap={4} style={{ cursor: 'pointer' }} onClick={() => setProcessOpen((o) => !o)}>
+            <Text size="xs" c="dimmed">领读过程（它读了什么 / 跑了什么）</Text>
+            <Text size="xs" c="dimmed">{processOpen ? '▾ 收起' : `▸ 展开 (${events.length})`}</Text>
+          </Group>
+          <Collapse in={processOpen}>
+            <Stack gap={2} mt={4} style={{ maxHeight: 160, overflow: 'auto' }}>
+              {events.map((e, i) => <EventLine key={i} e={e} />)}
+            </Stack>
+          </Collapse>
         </Paper>
-      </Collapse>
+      )}
 
       {!busy && (
         <Group gap="xs" style={{ flexShrink: 0 }}>
-          <Button size="xs" onClick={() => step(act, '继续', '懂了，继续')}>✅ 懂了，继续</Button>
+          <Button size="xs" onClick={() => step(act, '继续', isOverview ? '下一站' : '懂了，继续')}>
+            {isOverview ? '➡ 下一站' : '✅ 懂了，继续'}
+          </Button>
           <Button size="xs" variant="default"
             onClick={() => step(act, '这步我没太懂，请换个更简单的角度或打个比方再讲一遍', '没懂，换种讲法')}>🤔 没懂</Button>
-          <Button size="xs" variant="default"
-            onClick={() => step(act, '能不能跑一个具体的小例子，让我直观看到输入和输出？', '跑个例子看看')}>▶ 跑个例子</Button>
+          {!isOverview && (
+            <Button size="xs" variant="default"
+              onClick={() => step(act, '能不能跑一个具体的小例子，让我直观看到输入和输出？', '跑个例子看看')}>▶ 跑个例子</Button>
+          )}
           {phase === 'global' && (
-            <Button size="xs" variant="light" color="indigo" onClick={startReading}>🔬 转专注逐行</Button>
+            <Button size="xs" color="orange" onClick={enterCritique}>🎯 看看它有什么问题</Button>
           )}
           {phase === 'reading' && (
             <Button size="xs" color="orange" onClick={enterCritique}>🎯 看看它有什么问题</Button>
@@ -144,10 +176,8 @@ export default function ReadingPanel({ diffset, hunk, onExpired }: { diffset: Di
 
       {!busy && (
         <Group gap="xs" align="flex-end" style={{ flexShrink: 0 }}>
-          <Textarea
-            placeholder="问一个问题 / 追问…" value={q} autosize minRows={1} maxRows={4} style={{ flex: 1 }}
-            onChange={(e) => setQ(e.currentTarget.value)}
-          />
+          <Textarea placeholder="问一个问题 / 追问…" value={q} autosize minRows={1} maxRows={4} style={{ flex: 1 }}
+            onChange={(e) => setQ(e.currentTarget.value)} />
           <Button size="sm" variant="light" disabled={!q.trim()}
             onClick={() => { const t = q.trim(); setQ(''); void step(act, t, '我问：' + t) }}>问</Button>
         </Group>

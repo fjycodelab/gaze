@@ -29,6 +29,7 @@ export default function App() {
   const [mode, setMode] = useState<'diff' | 'files'>('diff')
   const [files, setFiles] = useState<string[]>([])
   const [currentFile, setCurrentFile] = useState<string | null>(null)
+  const [overviewActive, setOverviewActive] = useState(false)
 
   const [repo, setRepo] = useState('')
   const [ref, setRef] = useState('')
@@ -79,6 +80,7 @@ export default function App() {
     setDiffset(ds); setSource(src); setItems({})
     setSelected(ds.hunks[0]?.id ?? null)  // 自动选第一个,主区立刻有内容
     setStruct(null); setLoadOpen(false)   // 加载后收起加载区,让出空间
+    setOverviewActive(false)              // 加载了具体内容 → 退出 overview
   }
 
   async function guard(fn: () => Promise<void>) {
@@ -173,7 +175,7 @@ export default function App() {
           <Stack gap="sm">
             <SegmentedControl
               fullWidth size="xs" value={mode}
-              onChange={(v) => setMode(v as 'diff' | 'files')}
+              onChange={(v) => { setMode(v as 'diff' | 'files'); setOverviewActive(false) }}
               data={[{ label: '🔀 Diff Review', value: 'diff' }, { label: '📂 浏览文件', value: 'files' }]}
             />
 
@@ -214,10 +216,16 @@ export default function App() {
             ) : (
               <>
                 <TextInput size="xs" label="仓库路径" value={repo} onChange={(e) => setRepo(e.currentTarget.value)} />
-                <Button size="xs" loading={busy} onClick={doLoadFileTree}>📂 加载文件树</Button>
+                <Group gap="xs" grow>
+                  <Button size="xs" loading={busy} onClick={doLoadFileTree}>📂 加载文件树</Button>
+                  <Button size="xs" variant="light" color="grape"
+                    onClick={() => { if (repo.trim()) setOverviewActive(true); else setError('请填仓库路径') }}>
+                    🧭 从哪开始读
+                  </Button>
+                </Group>
                 {files.length > 0
                   ? <FileTree files={files} selected={currentFile} onPick={openFile} />
-                  : <Text size="xs" c="dimmed">加载文件树后，点任意文件开始带读</Text>}
+                  : <Text size="xs" c="dimmed">点「从哪开始读」让 agent 规划阅读路线；或加载文件树、点文件逐个带读</Text>}
               </>
             )}
           </Stack>
@@ -230,6 +238,10 @@ export default function App() {
             <Text fw={600}>⚖ 正在分诊所有 hunk…</Text>
             {triageEvents.map((e, i) => <TriageEv key={i} e={e} />)}
           </Stack>
+        ) : overviewActive ? (
+          <div style={{ height: 'calc(100vh - 52px - 32px)' }}>
+            <ReadingPanel key="overview" target={{ kind: 'overview', repo }} onExpired={onExpired} />
+          </div>
         ) : selHunk && diffset ? (
           <div style={{ height: 'calc(100vh - 52px - 32px)', display: 'flex', flexDirection: 'column' }}>
             <Group gap="xs" align="center" mb={4} wrap="nowrap">
@@ -255,7 +267,7 @@ export default function App() {
                     </Tabs.Panel>
                   </Tabs>
                 }
-                bottom={<ReadingPanel key={selHunk.id} diffset={diffset} hunk={selHunk} onExpired={onExpired} />}
+                bottom={<ReadingPanel key={selHunk.id} target={{ kind: 'hunk', diffsetId: diffset.diffset_id, hunkId: selHunk.id }} onExpired={onExpired} />}
               />
             </div>
           </div>
