@@ -15,6 +15,8 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
+from gaze import store
+from gaze.agent import AgentTools, GuidedSession
 from gaze.agent.events import AgentEvent
 from gaze.diff import (
     file_as_diffset,
@@ -140,6 +142,30 @@ def api_stats():
     return llm_stats()
 
 
+class SessionReq(BaseModel):
+    repo: str
+    phase: str
+    target: str = ""
+
+
+@app.post("/api/session-steps")
+def api_session_steps(r: SessionReq):
+    """前端恢复:返回某会话已存的对话步骤 + 是否陈旧(代码自上次后是否变了)。"""
+    key = store.make_key(r.repo, r.phase, r.target)
+    saved = store.load(key)
+    if not saved:
+        return {"exists": False, "steps": [], "stale": False}
+    target_file = r.target.split("::")[0] if r.target else ""
+    stale = store.fingerprint(r.repo, target_file) != saved.get("fingerprint")
+    return {"exists": True, "steps": saved.get("steps", []), "stale": stale}
+
+
+@app.get("/api/sessions")
+def api_sessions():
+    """所有存档摘要(会话历史)。"""
+    return {"sessions": store.list_all()}
+
+
 # ----------------------------- WebSocket -----------------------------
 @app.websocket("/ws")
 async def ws(websocket: WebSocket):
@@ -165,6 +191,29 @@ async def _pump(websocket: WebSocket, q: asyncio.Queue, fut) -> None:
         await websocket.send_json(q.get_nowait())
 
 
+def _get_session(key: str, repo: str, target_file: str, factory, restart: bool):
+    """取/恢复会话:内存 → 存档(陈旧检测) → 工厂新建。restart 则清旧重开。"""
+    if restart:
+        _SESSIONS.pop(key, None)
+        store.delete(key)
+    sess = _SESSIONS.get(key)
+    if sess is not None:
+        return sess
+    saved = store.load(key)
+    if saved:
+        sess = GuidedSession.from_dict(saved, AgentTools(repo))
+        cur = store.fingerprint(repo, target_file)
+        if cur != sess.fingerprint:   # 代码自上次会话后变了 → 提示 LLM 重新核对
+            sess.note_stale()
+            sess.fingerprint = cur
+        _SESSIONS[key] = sess
+        return sess
+    sess = factory()
+    if sess is not None:
+        _SESSIONS[key] = sess
+    return sess
+
+
 async def _handle(websocket: WebSocket, msg: dict, loop) -> None:
     action = msg.get("action")
     q: asyncio.Queue = asyncio.Queue()
@@ -176,23 +225,27 @@ async def _handle(websocket: WebSocket, msg: dict, loop) -> None:
             "ok": ev.ok,
         })
 
-    # 「从哪开始读」项目级导读:不依赖 diffset,单独先处理。
+    async def run_and_save(sess, key: str) -> None:
+        if sess is None:
+            await websocket.send_json({"type": "error", "message": "会话无法创建（缺仓库 / hunk 不存在）"})
+            return
+        fut = loop.run_in_executor(
+            None, lambda: sess.step(msg.get("user_msg", ""), on_event, msg.get("display")))
+        await _pump(websocket, q, fut)
+        text = fut.result()
+        try:
+            store.save(key, sess.to_dict())
+        except OSError as e:  # 持久化尽力而为,失败不影响本次交互
+            on_event(AgentEvent("status", f"（会话存档失败，不影响本次：{e}）"))
+        await websocket.send_json({"type": "step", "text": text})
+        await websocket.send_json({"type": "done"})
+
+    # 「从哪开始读」项目级导读:不依赖 diffset。
     if action == "overview_step":
         repo = msg.get("repo", "")
-        key = f"overview:{repo}"
-        if msg.get("restart"):
-            _SESSIONS.pop(key, None)
-        sess = _SESSIONS.get(key)
-        if sess is None:
-            sess = start_overview_session(repo)
-            if sess is None:
-                await websocket.send_json({"type": "error", "message": "无法开始（缺仓库路径）"})
-                return
-            _SESSIONS[key] = sess
-        fut = loop.run_in_executor(None, lambda: sess.step(msg.get("user_msg", ""), on_event))
-        await _pump(websocket, q, fut)
-        await websocket.send_json({"type": "step", "text": fut.result()})
-        await websocket.send_json({"type": "done"})
+        key = store.make_key(repo, "overview", "")
+        sess = _get_session(key, repo, "", lambda: start_overview_session(repo), bool(msg.get("restart")))
+        await run_and_save(sess, key)
         return
 
     ds = _DIFFSETS.get(msg.get("diffset_id", ""))
@@ -210,25 +263,14 @@ async def _handle(websocket: WebSocket, msg: dict, loop) -> None:
 
     elif action in ("read_step", "critique_step", "global_step"):
         hid = msg.get("hunk_id", "")
-        phase = {"read_step": "read", "critique_step": "critique",
-                 "global_step": "global"}[action]
-        key = f"{msg['diffset_id']}:{hid}:{phase}"
-        if msg.get("restart"):
-            _SESSIONS.pop(key, None)
-        sess = _SESSIONS.get(key)
-        if sess is None:
-            factory = {"read": start_read_session, "critique": start_critique_session,
-                       "global": start_global_session}[phase]
-            sess = factory(ds, hid)
-            if sess is None:
-                await websocket.send_json({"type": "error", "message": "hunk 不存在"})
-                return
-            _SESSIONS[key] = sess
-        user_msg = msg.get("user_msg", "")
-        fut = loop.run_in_executor(None, lambda: sess.step(user_msg, on_event))
-        await _pump(websocket, q, fut)
-        await websocket.send_json({"type": "step", "text": fut.result()})
-        await websocket.send_json({"type": "done"})
+        phase = {"read_step": "read", "critique_step": "critique", "global_step": "global"}[action]
+        key = store.make_key(ds.repo_path, phase, hid)
+        target_file = hid.split("::")[0]
+        fac = {"read": start_read_session, "critique": start_critique_session,
+               "global": start_global_session}[phase]
+        sess = _get_session(key, ds.repo_path, target_file, lambda: fac(ds, hid), bool(msg.get("restart")))
+        await run_and_save(sess, key)
+
     else:
         await websocket.send_json({"type": "error", "message": f"未知 action: {action}"})
 

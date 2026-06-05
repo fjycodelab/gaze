@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+import json
 import time
 from typing import Callable
 
@@ -43,6 +44,39 @@ def _call_with_retry(llm, system, messages, tools, on_event, max_retries: int = 
     return None
 
 
+# ---- 持久化序列化 + 上下文压缩 ----
+_MAX_CTX_CHARS = 360000  # 约 ~120k token;超过则压缩较早的工具结果(防超限/控成本)
+
+
+def _block_to_dict(b) -> dict:
+    """LLM 返回的 content block(SDK 对象)→ 可 JSON 序列化的 dict(供持久化;API 也接受 dict)。"""
+    t = getattr(b, "type", None)
+    if t == "text":
+        return {"type": "text", "text": getattr(b, "text", "")}
+    if t == "tool_use":
+        return {"type": "tool_use", "id": b.id, "name": b.name, "input": dict(b.input)}
+    try:
+        return b.model_dump()
+    except Exception:  # noqa: BLE001
+        return {"type": t or "text", "text": str(b)}
+
+
+def _approx_chars(messages: list) -> int:
+    return sum(len(json.dumps(m, ensure_ascii=False, default=str)) for m in messages)
+
+
+def _compress(messages: list) -> None:
+    """超长时:把较早的 tool_result 内容截断成占位(保留配对 id 与对话文本)。"""
+    cutoff = max(0, len(messages) - 6)  # 最近 6 条不动
+    for m in messages[:cutoff]:
+        if m.get("role") == "user" and isinstance(m.get("content"), list):
+            for block in m["content"]:
+                if isinstance(block, dict) and block.get("type") == "tool_result":
+                    c = block.get("content", "")
+                    if isinstance(c, str) and len(c) > 200:
+                        block["content"] = c[:150] + " …[较早的工具结果已省略以控制上下文长度]"
+
+
 def run_turn(
     system: str,
     messages: list,
@@ -60,10 +94,13 @@ def run_turn(
     tools = agent_tools.schemas()
 
     for _ in range(max_turns):
+        if _approx_chars(messages) > _MAX_CTX_CHARS:
+            _compress(messages)
+            on_event(AgentEvent("status", "上下文较长，已压缩较早的工具结果以控制长度"))
         resp = _call_with_retry(llm, system, messages, tools, on_event)
         if resp is None:
             return "[错误] LLM 调用反复失败（多为限流），请稍等片刻再试。"
-        messages.append({"role": "assistant", "content": resp.raw_content})
+        messages.append({"role": "assistant", "content": [_block_to_dict(b) for b in resp.raw_content]})
 
         if resp.stop_reason != "tool_use":
             return resp.text  # 这一步讲完,停下

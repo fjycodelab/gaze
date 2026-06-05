@@ -46,7 +46,7 @@ export default function App() {
   const [busy, setBusy] = useState(false)
   const [triageRunning, setTriageRunning] = useState(false)
   const [triageEvents, setTriageEvents] = useState<AgentEv[]>([])
-  const [stats, setStats] = useState({ calls: 0, tok_in: 0, tok_out: 0 })
+  const [stats, setStats] = useState({ calls: 0, tok_in: 0, tok_out: 0, cache_read: 0, cache_creation: 0 })
 
   useEffect(() => {
     const t = setInterval(() => {
@@ -165,7 +165,10 @@ export default function App() {
           {diffset && <Text size="xs" c="dimmed" visibleFrom="sm">{diffset.source_desc} · {diffset.hunks.length} hunks</Text>}
           <Group ml="auto" gap="sm" wrap="nowrap">
             {error && <Text size="xs" c="red" lineClamp={1} maw={420}>{error}</Text>}
-            <Text size="xs" c="dimmed">LLM {stats.calls} · {stats.tok_in}/{stats.tok_out}</Text>
+            <Text size="xs" c="dimmed">
+              LLM {stats.calls} · {stats.tok_in}/{stats.tok_out}
+              {stats.cache_read ? ` · 缓存命中 ${stats.cache_read}` : ''}
+            </Text>
           </Group>
         </Group>
       </AppShell.Header>
@@ -267,7 +270,7 @@ export default function App() {
                     </Tabs.Panel>
                   </Tabs>
                 }
-                bottom={<ReadingPanel key={selHunk.id} target={{ kind: 'hunk', diffsetId: diffset.diffset_id, hunkId: selHunk.id }} onExpired={onExpired} />}
+                bottom={<ReadingPanel key={selHunk.id} target={{ kind: 'hunk', repo: diffset.repo_path, diffsetId: diffset.diffset_id, hunkId: selHunk.id }} onExpired={onExpired} />}
               />
             </div>
           </div>

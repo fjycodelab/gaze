@@ -9,6 +9,7 @@ import json
 import pathlib
 import re
 
+from gaze import store
 from gaze.agent import AgentTools, GuidedSession, run_agent
 from gaze.diff.model import DiffSet, TriageItem
 from gaze.structure import project_tree
@@ -105,7 +106,11 @@ def start_read_session(diffset: DiffSet, hunk_id: str) -> "GuidedSession | None"
         f"要带读的 hunk(file: {h.file_path}, 上下文: {h.section or '无'}):\n\n{h.to_text()}\n\n"
         "请开始带读:先用一两句给整体鸟瞰,再抛出第一个关注点。记住每次只讲一步,然后停下等我。"
     )
-    return GuidedSession(_load("mentor_read"), opening, AgentTools(diffset.repo_path))
+    return GuidedSession(
+        _load("mentor_read"), opening, AgentTools(diffset.repo_path),
+        repo=diffset.repo_path, phase="read", target=hunk_id,
+        fingerprint=store.fingerprint(diffset.repo_path, h.file_path),
+    )
 
 
 def start_critique_session(diffset: DiffSet, hunk_id: str) -> "GuidedSession | None":
@@ -118,7 +123,11 @@ def start_critique_session(diffset: DiffSet, hunk_id: str) -> "GuidedSession | N
         f"这个 hunk(file: {h.file_path}, 上下文: {h.section or '无'}):\n\n{h.to_text()}\n\n"
         "我已经理解了它的功能。现在请带我逐步看它值得警惕的地方,每次只讲一个问题,先讲最危险的那个。"
     )
-    return GuidedSession(_load("critique"), opening, AgentTools(diffset.repo_path))
+    return GuidedSession(
+        _load("critique"), opening, AgentTools(diffset.repo_path),
+        repo=diffset.repo_path, phase="critique", target=hunk_id,
+        fingerprint=store.fingerprint(diffset.repo_path, h.file_path),
+    )
 
 
 def start_global_session(diffset: DiffSet, hunk_id: str) -> "GuidedSession | None":
@@ -141,7 +150,11 @@ def start_global_session(diffset: DiffSet, hunk_id: str) -> "GuidedSession | Non
         f"缩小到本次改动的文件 `{h.file_path}` 在地图上的位置(属于哪块、起什么作用),"
         "最后落到这次具体改动。每次只讲一步,从大到小、不断缩小。"
     )
-    return GuidedSession(_load("mentor_global"), opening, AgentTools(diffset.repo_path))
+    return GuidedSession(
+        _load("mentor_global"), opening, AgentTools(diffset.repo_path),
+        repo=diffset.repo_path, phase="global", target=hunk_id,
+        fingerprint=store.fingerprint(diffset.repo_path, h.file_path),
+    )
 
 
 def start_overview_session(repo_path: str) -> "GuidedSession | None":
@@ -156,4 +169,8 @@ def start_overview_session(repo_path: str) -> "GuidedSession | None":
         "先一句话说项目是干嘛的,再给出第一个该读的文件(通常是入口/主流程)和理由。"
         "每次只推荐一站,停下等我。以代码结构为准,必要时 read_file 入口和核心文件确认。"
     )
-    return GuidedSession(_load("mentor_overview"), opening, AgentTools(repo_path))
+    return GuidedSession(
+        _load("mentor_overview"), opening, AgentTools(repo_path),
+        repo=repo_path, phase="overview", target="",
+        fingerprint=store.fingerprint(repo_path),
+    )

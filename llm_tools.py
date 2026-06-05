@@ -87,6 +87,8 @@ class ToolLLM:
         self.n_calls = 0
         self.tok_in = 0
         self.tok_out = 0
+        self.cache_read = 0       # prompt caching 命中读取的 token(便宜)
+        self.cache_creation = 0   # 写入缓存的 token(略贵,后续命中省回来)
 
     @classmethod
     def from_env(cls, **overrides: Any) -> "ToolLLM":
@@ -118,11 +120,33 @@ class ToolLLM:
         调用方看见真实失败,CLAUDE.md 禁吞异常)。
         """
         self.n_calls += 1
+        # prompt caching:缓存 system + tools(静态)+ 历史前缀(messages 末尾断点),多轮复用省 token/提速。
+        # 不改原 messages(持久化存原始);拷贝末尾一条注入 cache_control。最多 4 断点,这里 3 个。
+        sys_param: Any = (
+            [{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}]
+            if system else system
+        )
+        tools_param = tools
+        if tools:
+            tools_param = [*tools[:-1], {**tools[-1], "cache_control": {"type": "ephemeral"}}]
+        msgs_param = messages
+        if messages:
+            msgs_param = list(messages)
+            last = dict(msgs_param[-1])
+            content = last.get("content")
+            if isinstance(content, str):
+                last["content"] = [
+                    {"type": "text", "text": content, "cache_control": {"type": "ephemeral"}}]
+            elif isinstance(content, list) and content and isinstance(content[-1], dict):
+                nc = list(content)
+                nc[-1] = {**nc[-1], "cache_control": {"type": "ephemeral"}}
+                last["content"] = nc
+            msgs_param[-1] = last
         resp = self._client.messages.create(
             model=self.model,
-            system=system,
-            messages=messages,
-            tools=tools,
+            system=sys_param,
+            messages=msgs_param,
+            tools=tools_param,
             max_tokens=self.max_tokens,
             temperature=self.temperature,
         )
@@ -132,6 +156,8 @@ class ToolLLM:
         tok_out = getattr(usage, "output_tokens", 0) if usage is not None else 0
         self.tok_in += tok_in
         self.tok_out += tok_out
+        self.cache_read += (getattr(usage, "cache_read_input_tokens", 0) or 0) if usage else 0
+        self.cache_creation += (getattr(usage, "cache_creation_input_tokens", 0) or 0) if usage else 0
         # 拆 content blocks:text(thought)+ tool_use(要执行的工具);其余类型忽略。
         tool_use_blocks = []
         texts = []

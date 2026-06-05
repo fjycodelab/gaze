@@ -26,6 +26,9 @@ export const getFileTree = (repo: string) => post<{ files: string[] }>('/api/fil
 export const openFile = (repo: string, path: string) => post<DiffSet>('/api/open-file', { repo, path })
 export const getSymbols = (repo: string, path: string) =>
   post<{ symbols: Record<string, number> }>('/api/symbols', { repo, path })
+export const getSessionSteps = (repo: string, phase: string, target: string) =>
+  post<{ exists: boolean; steps: { role: string; text: string }[]; stale: boolean }>(
+    '/api/session-steps', { repo, phase, target })
 
 export interface WsHandlers {
   onEvent?: (e: AgentEv) => void

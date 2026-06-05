@@ -55,7 +55,8 @@ def main() -> None:
     print(f"\n  [OK] 领读首步返回 {len(text)} 字")
 
     s = llm_stats()
-    print(f"\n[OK] E2E SMOKE PASSED | LLM {s['calls']} calls, in {s['tok_in']} / out {s['tok_out']} tok")
+    print(f"\n[OK] E2E SMOKE PASSED | LLM {s['calls']} calls, in {s['tok_in']} / out {s['tok_out']}, "
+          f"cache_read {s.get('cache_read', 0)} / cache_create {s.get('cache_creation', 0)} tok")
 
 
 if __name__ == "__main__":

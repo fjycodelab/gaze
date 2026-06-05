@@ -3,11 +3,11 @@ import {
   Badge, Button, Collapse, Group, Loader, Paper, ScrollArea, Stack, Text, Textarea,
 } from '@mantine/core'
 import ReactMarkdown from 'react-markdown'
-import { runWs } from '../api'
+import { getSessionSteps, runWs } from '../api'
 import type { AgentEv } from '../types'
 
 export type Target =
-  | { kind: 'hunk'; diffsetId: string; hunkId: string }
+  | { kind: 'hunk'; repo: string; diffsetId: string; hunkId: string }
   | { kind: 'overview'; repo: string }
 
 type Phase = 'idle' | 'global' | 'reading' | 'critiquing' | 'overview'
@@ -19,6 +19,10 @@ const PHASE_BADGE: Record<Exclude<Phase, 'idle'>, { label: string; color: string
   reading: { label: '专注 · 逐行带读', color: 'indigo' },
   critiquing: { label: '专注 · 弊端审视', color: 'orange' },
   overview: { label: '🧭 从哪开始读', color: 'grape' },
+}
+// 前端 UI phase → 后端持久化 phase（与 store key 一致）
+const PHASE_KEY: Record<Exclude<Phase, 'idle'>, string> = {
+  global: 'global', reading: 'read', critiquing: 'critique', overview: 'overview',
 }
 
 export default function ReadingPanel({ target, onExpired }: { target: Target; onExpired?: () => void }) {
@@ -36,6 +40,9 @@ export default function ReadingPanel({ target, onExpired }: { target: Target; on
       ? { diffset_id: target.diffsetId, hunk_id: target.hunkId }
       : { repo: target.repo }
   }
+  function targetId(): string {
+    return target.kind === 'hunk' ? target.hunkId : ''
+  }
 
   async function step(action: Action, userMsg: string, display: string | null, restart = false) {
     if (busy) return
@@ -45,7 +52,7 @@ export default function ReadingPanel({ target, onExpired }: { target: Target; on
     const acc: AgentEv[] = []
     try {
       await runWs(
-        { action, ...basePayload(), user_msg: userMsg, restart },
+        { action, ...basePayload(), user_msg: userMsg, display: display ?? '', restart },
         {
           onEvent: (e) => { acc.push(e); setEvents([...acc]) },
           onStep: (t) => setSteps((s) => [...s, { role: 'mentor', text: t }]),
@@ -66,11 +73,32 @@ export default function ReadingPanel({ target, onExpired }: { target: Target; on
     }
   }
 
-  // overview：挂载即自动开讲第一步（StrictMode 下用 ref 防重复）
+  /** 进某档前先查存档:有历史就恢复显示(陈旧则提示)，返回是否已恢复。 */
+  async function tryRestore(uiPhase: Exclude<Phase, 'idle'>): Promise<boolean> {
+    const r = await getSessionSteps(target.repo, PHASE_KEY[uiPhase], targetId()).catch(() => null)
+    if (r?.exists && r.steps.length) {
+      const restored = r.steps as Step[]
+      setSteps(r.stale
+        ? [...restored, { role: 'divider', text: '⚠️ 代码自上次会话后可能已变化，继续时 agent 会重新核对' }]
+        : restored)
+      return true
+    }
+    return false
+  }
+
+  async function enter(uiPhase: Exclude<Phase, 'idle'>, action: Action, divider?: string) {
+    setPhase(uiPhase)
+    setEvents([])
+    if (divider) setSteps((s) => [...s, { role: 'divider', text: divider }])
+    else setSteps([])
+    if (!(await tryRestore(uiPhase))) void step(action, '', null, true)
+  }
+
+  // overview：挂载即恢复或开讲（StrictMode 下用 ref 防重复）
   useEffect(() => {
     if (isOverview && !started.current) {
       started.current = true
-      void step('overview_step', '', null, true)
+      void enter('overview', 'overview_step')
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
@@ -79,13 +107,10 @@ export default function ReadingPanel({ target, onExpired }: { target: Target; on
     ? 'overview_step'
     : phase === 'critiquing' ? 'critique_step' : phase === 'global' ? 'global_step' : 'read_step'
 
-  const startGlobal = () => { setPhase('global'); setSteps([]); void step('global_step', '', null, true) }
-  const startReading = () => { setPhase('reading'); setSteps([]); void step('read_step', '', null, true) }
-  const enterCritique = () => {
-    setPhase('critiquing')
-    setSteps((s) => [...s, { role: 'divider', text: '—— 进入弊端审视 ——' }])
-    void step('critique_step', '', null, true)
-  }
+  const startGlobal = () => void enter('global', 'global_step')
+  const startReading = () => void enter('reading', 'read_step')
+  const enterCritique = () => void enter('critiquing', 'critique_step', '—— 进入弊端审视 ——')
+  const doRestart = () => { setSteps([]); setEvents([]); void step(act, '', null, true) }
 
   if (phase === 'idle') {
     return (
@@ -96,7 +121,8 @@ export default function ReadingPanel({ target, onExpired }: { target: Target; on
           <Button onClick={startReading}>🔬 专注逐行细读</Button>
         </Group>
         <Text c="dimmed" size="xs" ta="center" maw={520}>
-          全局：先搞懂这个文件 / 模块整体怎么运作。专注：逐段逐行读，读懂后还能看弊端。两档都一步一停、可追问。
+          全局：先搞懂这个文件 / 模块整体怎么运作。专注：逐段逐行读，读懂后还能看弊端。
+          上次读到一半的会话会自动恢复。
         </Text>
       </Stack>
     )
@@ -112,6 +138,7 @@ export default function ReadingPanel({ target, onExpired }: { target: Target; on
           <Button size="compact-xs" variant="subtle" color="gray"
             onClick={() => { setPhase('idle'); setSteps([]); setEvents([]) }}>↩ 换档</Button>
         )}
+        <Button size="compact-xs" variant="subtle" color="gray" onClick={doRestart}>🔄 重新开始</Button>
       </Group>
 
       <ScrollArea style={{ flex: 1, minHeight: 0 }} type="auto">
@@ -161,10 +188,7 @@ export default function ReadingPanel({ target, onExpired }: { target: Target; on
             <Button size="xs" variant="default"
               onClick={() => step(act, '能不能跑一个具体的小例子，让我直观看到输入和输出？', '跑个例子看看')}>▶ 跑个例子</Button>
           )}
-          {phase === 'global' && (
-            <Button size="xs" color="orange" onClick={enterCritique}>🎯 看看它有什么问题</Button>
-          )}
-          {phase === 'reading' && (
+          {(phase === 'global' || phase === 'reading') && (
             <Button size="xs" color="orange" onClick={enterCritique}>🎯 看看它有什么问题</Button>
           )}
           {phase === 'critiquing' && (

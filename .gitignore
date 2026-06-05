@@ -49,11 +49,11 @@ desktop.ini
 .envrc
 
 # Project-specific
-.cache/              # LLM response cache
+.cache/
 *.log
-.gaze/               # local workspace / session state
-out/                 # experiment / benchmark output
-scratch/             # personal scratch files
+.gaze/
+out/
+scratch/
 
 # Node / 前端
 web/node_modules/

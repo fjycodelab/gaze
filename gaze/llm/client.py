@@ -38,5 +38,6 @@ def reset_llm() -> None:
 def llm_stats() -> dict:
     """累计调用 / token 统计(成本可见)。"""
     if _llm is None:
-        return {"calls": 0, "tok_in": 0, "tok_out": 0}
-    return {"calls": _llm.n_calls, "tok_in": _llm.tok_in, "tok_out": _llm.tok_out}
+        return {"calls": 0, "tok_in": 0, "tok_out": 0, "cache_read": 0, "cache_creation": 0}
+    return {"calls": _llm.n_calls, "tok_in": _llm.tok_in, "tok_out": _llm.tok_out,
+            "cache_read": getattr(_llm, "cache_read", 0), "cache_creation": getattr(_llm, "cache_creation", 0)}
