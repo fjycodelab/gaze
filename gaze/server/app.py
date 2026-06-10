@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import pathlib
 import uuid
+from collections import OrderedDict
 
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
@@ -44,9 +45,19 @@ app.add_middleware(
     CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"],
 )
 
-# 服务端状态(单用户原型,内存即可)。
-_DIFFSETS: dict[str, DiffSet] = {}
-_SESSIONS: dict[str, object] = {}  # "{diffset}:{hunk}:{phase}" -> GuidedSession
+# 服务端状态:内存 LRU 缓存 + 硬盘后备。会话已持久化到 .gaze/sessions(淘汰后可 load 回);
+# diffset 可由前端重新加载(淘汰后前端收到「diffset 不存在」会自动重载)。
+_MAX_DIFFSETS = 60
+_MAX_SESSIONS = 60
+_DIFFSETS: "OrderedDict[str, DiffSet]" = OrderedDict()
+_SESSIONS: "OrderedDict[str, object]" = OrderedDict()
+
+
+def _lru_put(d: OrderedDict, key: str, val, cap: int) -> None:
+    d[key] = val
+    d.move_to_end(key)
+    while len(d) > cap:
+        d.popitem(last=False)  # 淘汰最久未访问
 
 
 @app.exception_handler(RuntimeError)
@@ -78,7 +89,7 @@ class StructReq(BaseModel):
 
 def _store(ds: DiffSet) -> dict:
     did = uuid.uuid4().hex[:12]
-    _DIFFSETS[did] = ds
+    _lru_put(_DIFFSETS, did, ds, _MAX_DIFFSETS)
     out = diffset_to_json(ds)
     out["diffset_id"] = did
     return out
@@ -198,6 +209,7 @@ def _get_session(key: str, repo: str, target_file: str, factory, restart: bool):
         store.delete(key)
     sess = _SESSIONS.get(key)
     if sess is not None:
+        _SESSIONS.move_to_end(key)
         return sess
     saved = store.load(key)
     if saved:
@@ -206,11 +218,11 @@ def _get_session(key: str, repo: str, target_file: str, factory, restart: bool):
         if cur != sess.fingerprint:   # 代码自上次会话后变了 → 提示 LLM 重新核对
             sess.note_stale()
             sess.fingerprint = cur
-        _SESSIONS[key] = sess
+        _lru_put(_SESSIONS, key, sess, _MAX_SESSIONS)
         return sess
     sess = factory()
     if sess is not None:
-        _SESSIONS[key] = sess
+        _lru_put(_SESSIONS, key, sess, _MAX_SESSIONS)
     return sess
 
 
@@ -248,10 +260,12 @@ async def _handle(websocket: WebSocket, msg: dict, loop) -> None:
         await run_and_save(sess, key)
         return
 
-    ds = _DIFFSETS.get(msg.get("diffset_id", ""))
+    did = msg.get("diffset_id", "")
+    ds = _DIFFSETS.get(did)
     if ds is None:
         await websocket.send_json({"type": "error", "message": "diffset 不存在，请重新加载"})
         return
+    _DIFFSETS.move_to_end(did)  # 标记活跃(LRU)
 
     if action == "triage":
         fut = loop.run_in_executor(None, lambda: triage(ds, on_event))

@@ -119,8 +119,11 @@ def run_turn(
             on_event(AgentEvent(
                 "tool_result", output, tu["name"],
                 ok=not output.startswith(("[tool error]", "[error]", "[denied]"))))
+            content = output if len(output) <= 20000 else (
+                output[:20000]
+                + "\n…[工具输出过长已截断;请用更精确的查询，或 read_file 的 offset 分页获取后续内容]")
             results.append(
-                {"type": "tool_result", "tool_use_id": tu["id"], "content": output[:20000]})
+                {"type": "tool_result", "tool_use_id": tu["id"], "content": content})
         messages.append({"role": "user", "content": results})
 
     return "[这一步推进过长，已暂停。可以让我继续。]"

@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import ast
 import os
-import subprocess
 from dataclasses import dataclass, field
 
 
@@ -137,22 +136,15 @@ def to_mermaid(g: LocalGraph) -> str:
 
 
 def project_tree(repo_path: str, max_lines: int = 200) -> str:
-    """项目文件树概览(git ls-files → 缩进树)——全局导读用它当「地图」。
+    """项目文件树概览(缩进树)——全局导读用它当「地图」。
 
-    非 git / 空 / 失败 → 空串(调用方据此降级)。目录优先、按字母排序,超 max_lines 截断。
+    复用 list_files(git ls-files,非 git 时文件系统兜底)。目录优先、字母排序,超 max_lines 截断。
     """
     if not repo_path:
         return ""
-    try:
-        proc = subprocess.run(
-            ["git", "-c", "core.quotepath=false", "-C", repo_path, "ls-files"],
-            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=20,
-        )
-    except (FileNotFoundError, subprocess.TimeoutExpired, OSError):
-        return ""
-    if proc.returncode != 0:
-        return ""
-    files = [f for f in proc.stdout.splitlines() if f.strip()]
+    from gaze.diff import list_files  # 延迟 import 避免模块级循环
+
+    files = list_files(repo_path, max_files=2000)
     if not files:
         return ""
 

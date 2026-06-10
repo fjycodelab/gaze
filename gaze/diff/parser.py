@@ -187,17 +187,37 @@ def parse_unified_diff(
 _FILE_MAX_LINES = 2000
 
 
+_WALK_SKIP = {".git", "node_modules", "__pycache__", ".venv", "venv", ".idea",
+              "dist", "build", ".next", ".nuxt", "target", ".mypy_cache",
+              ".pytest_cache", ".ruff_cache", ".gaze", ".cache", "vendor", "coverage"}
+
+
+def _walk_repo_files(repo_path: str, max_files: int) -> list[str]:
+    """文件系统遍历兜底(非 git 仓库时用),跳过常见无关目录与隐藏目录。"""
+    out: list[str] = []
+    for root, dirs, files in os.walk(repo_path):
+        dirs[:] = [d for d in dirs if d not in _WALK_SKIP and not d.startswith(".")]
+        for fn in files:
+            rel = os.path.relpath(os.path.join(root, fn), repo_path).replace(os.sep, "/")
+            out.append(rel)
+            if len(out) >= max_files:
+                return sorted(out)
+    return sorted(out)
+
+
 def list_files(repo_path: str, max_files: int = 3000) -> list[str]:
-    """git ls-files 列出项目文件(供前端建可点击文件树)。非 git / 失败 → []。"""
+    """列出项目文件(供前端建文件树)。优先 git ls-files(尊重 .gitignore);非 git / 空则文件系统兜底。"""
     try:
         proc = subprocess.run(["git", "-c", "core.quotepath=false", "-C", repo_path, "ls-files"],
                               capture_output=True, text=True, encoding="utf-8",
                               errors="replace", timeout=20)
+        if proc.returncode == 0:
+            files = [f for f in proc.stdout.splitlines() if f.strip()]
+            if files:
+                return files[:max_files]
     except (FileNotFoundError, subprocess.TimeoutExpired, OSError):
-        return []
-    if proc.returncode != 0:
-        return []
-    return [f for f in proc.stdout.splitlines() if f.strip()][:max_files]
+        pass
+    return _walk_repo_files(repo_path, max_files)  # 非 git 仓库兜底
 
 
 def file_as_diffset(repo_path: str, rel_path: str) -> DiffSet:

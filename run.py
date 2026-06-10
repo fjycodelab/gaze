@@ -1,10 +1,3 @@
-"""gaze 入口:启动 FastAPI(REST + WebSocket + 静态前端)。
-
-用法(gaze conda 环境):
-    D:\\Anaconda\\Anaconda\\envs\\gaze\\python.exe run.py
-然后浏览器打开 http://localhost:8080
-前端需先 build:cd web && npm install && npm run build(产物输出到 gaze/server/static)。
-"""
 import pathlib
 import sys
 
