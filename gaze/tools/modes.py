@@ -157,6 +157,24 @@ def start_global_session(diffset: DiffSet, hunk_id: str) -> "GuidedSession | Non
     )
 
 
+def start_flow_session(diffset: DiffSet, hunk_id: str) -> "GuidedSession | None":
+    """流程地图:一次性讲清这一层的执行流程(函数名可点击递归下钻)。"""
+    h = diffset.get_hunk(hunk_id)
+    if h is None:
+        return None
+    opening = (
+        f"仓库: {diffset.repo_path}\n"
+        f"目标代码(file: {h.file_path}, 上下文: {h.section or '无'}):\n\n{h.to_text()}\n\n"
+        "请讲解这段代码的实现流程(流程地图格式):先核实代码,再按执行顺序给出"
+        "「调用什么 → 得到什么」的编号流程,函数名都用反引号。"
+    )
+    return GuidedSession(
+        _load("flow"), opening, AgentTools(diffset.repo_path),
+        repo=diffset.repo_path, phase="flow", target=hunk_id,
+        fingerprint=store.fingerprint(diffset.repo_path, h.file_path),
+    )
+
+
 def start_overview_session(repo_path: str) -> "GuidedSession | None":
     """项目级「从哪开始读」导读:不针对特定文件,规划整个项目的阅读路线。"""
     if not repo_path:

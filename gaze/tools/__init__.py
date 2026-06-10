@@ -10,6 +10,7 @@ from .modes import (
     start_critique_session,
     start_global_session,
     start_overview_session,
+    start_flow_session,
 )
 
 __all__ = [
@@ -18,4 +19,5 @@ __all__ = [
     "start_critique_session",
     "start_global_session",
     "start_overview_session",
+    "start_flow_session",
 ]

@@ -29,9 +29,10 @@ from gaze.diff import (
 )
 from gaze.diff.model import DiffSet
 from gaze.llm import llm_stats
-from gaze.structure import analyze_local, file_symbols, to_mermaid
+from gaze.structure import analyze_local, file_symbols, find_def_structured, to_mermaid
 from gaze.tools import (
     start_critique_session,
+    start_flow_session,
     start_global_session,
     start_overview_session,
     start_read_session,
@@ -138,6 +139,20 @@ def api_open_file(r: OpenFileReq):
 def api_symbols(r: OpenFileReq):
     """文件内函数/类定义名 → 行号(前端用于「点函数名跳到定义」)。"""
     return {"symbols": file_symbols(r.repo, r.path)}
+
+
+class FindDefReq(BaseModel):
+    repo: str
+    name: str
+
+
+@app.post("/api/find-def")
+def api_find_def(r: FindDefReq):
+    """跨文件找符号定义(前端「点函数名看实现」抽屉)。"""
+    d = find_def_structured(r.repo, r.name)
+    if d is None:
+        return {"found": False}
+    return {"found": True, **d}
 
 
 @app.post("/api/structure")
@@ -275,13 +290,14 @@ async def _handle(websocket: WebSocket, msg: dict, loop) -> None:
             {"type": "triage_result", "items": [triage_to_json(it) for it in items]})
         await websocket.send_json({"type": "done"})
 
-    elif action in ("read_step", "critique_step", "global_step"):
+    elif action in ("read_step", "critique_step", "global_step", "flow_step"):
         hid = msg.get("hunk_id", "")
-        phase = {"read_step": "read", "critique_step": "critique", "global_step": "global"}[action]
+        phase = {"read_step": "read", "critique_step": "critique",
+                 "global_step": "global", "flow_step": "flow"}[action]
         key = store.make_key(ds.repo_path, phase, hid)
         target_file = hid.split("::")[0]
         fac = {"read": start_read_session, "critique": start_critique_session,
-               "global": start_global_session}[phase]
+               "global": start_global_session, "flow": start_flow_session}[phase]
         sess = _get_session(key, ds.repo_path, target_file, lambda: fac(ds, hid), bool(msg.get("restart")))
         await run_and_save(sess, key)
 

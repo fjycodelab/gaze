@@ -29,6 +29,9 @@ export const getSymbols = (repo: string, path: string) =>
 export const getSessionSteps = (repo: string, phase: string, target: string) =>
   post<{ exists: boolean; steps: { role: string; text: string }[]; stale: boolean }>(
     '/api/session-steps', { repo, phase, target })
+export const findDef = (repo: string, name: string) =>
+  post<{ found: boolean; file?: string; line?: number; code?: string }>(
+    '/api/find-def', { repo, name })
 
 export interface WsHandlers {
   onEvent?: (e: AgentEv) => void

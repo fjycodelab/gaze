@@ -171,6 +171,55 @@ def project_tree(repo_path: str, max_lines: int = 200) -> str:
     return "\n".join(lines)
 
 
+def find_def_structured(repo_path: str, name: str) -> "dict | None":
+    """跨文件找函数/类定义,返回 {file, line, code}(供前端「点函数名看实现」抽屉)。
+
+    先正则行扫描定位(快,多语言);.py 再用 ast 精确取整个 def 范围。找不到 → None。
+    """
+    import re as _re
+
+    from gaze.agent.tools import _CODE_EXT, _SKIP_DIRS  # 纯逻辑层互引,无循环
+
+    name = (name or "").strip().removesuffix("()").split(".")[-1]
+    if not name or not _re.match(r"^[A-Za-z_]\w*$", name):
+        return None
+    esc = _re.escape(name)
+    rx = _re.compile(
+        rf"(\bdef\s+{esc}\b|\bclass\s+{esc}\b|\bfunction\s+{esc}\b|"
+        rf"\b(?:func|fn)\s+{esc}\b|\b{esc}\s*=\s*(?:function\b|\()|"
+        rf"\b(?:const|let|var)\s+{esc}\s*=)")
+    for root, dirs, files in os.walk(repo_path):
+        dirs[:] = [d for d in dirs if d not in _SKIP_DIRS]
+        for fn in files:
+            if os.path.splitext(fn)[1].lower() not in _CODE_EXT:
+                continue
+            fpath = os.path.join(root, fn)
+            try:
+                with open(fpath, encoding="utf-8", errors="replace") as f:
+                    src = f.read()
+            except OSError:
+                continue
+            lines = src.splitlines()
+            for i, line in enumerate(lines):
+                if not rx.search(line):
+                    continue
+                rel = os.path.relpath(fpath, repo_path).replace(os.sep, "/")
+                start, end = i, min(i + 30, len(lines))
+                if fn.endswith(".py"):  # ast 精确范围
+                    try:
+                        for node in ast.walk(ast.parse(src)):
+                            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef,
+                                                 ast.ClassDef)) and node.name == name:
+                                start = node.lineno - 1
+                                end = min(getattr(node, "end_lineno", node.lineno), start + 80)
+                                break
+                    except (SyntaxError, ValueError):
+                        pass
+                code = "\n".join(lines[start:end])
+                return {"file": rel, "line": start + 1, "code": code}
+    return None
+
+
 def file_symbols(repo_path: str, file_path: str) -> dict:
     """文件内函数/类定义名 → 定义行号(供「点函数名跳到定义」)。非 py / 失败 → {}。"""
     full = os.path.join(repo_path, file_path) if repo_path else file_path
