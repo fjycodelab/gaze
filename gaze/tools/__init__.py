@@ -8,16 +8,16 @@ from .modes import (
     triage,
     start_read_session,
     start_critique_session,
-    start_global_session,
     start_overview_session,
     start_flow_session,
+    start_flow_symbol_session,
 )
 
 __all__ = [
     "triage",
     "start_read_session",
     "start_critique_session",
-    "start_global_session",
     "start_overview_session",
     "start_flow_session",
+    "start_flow_symbol_session",
 ]

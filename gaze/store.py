@@ -70,6 +70,17 @@ def list_all() -> list[dict]:
     return sorted(out, key=lambda x: x.get("updated", 0), reverse=True)
 
 
+def fp_compatible(saved: str, cur: str) -> bool:
+    """指纹兼容判断(防误报陈旧)。
+
+    符号会话存档时指纹含文件 hash(`h:HEAD|f:xxx`),恢复时只知道 repo 算出 `h:HEAD` ——
+    前缀一致即视为未变。信息不足(unknown/空)时不报陈旧(宁可漏报不误报)。
+    """
+    if not saved or not cur or saved == "unknown" or cur == "unknown":
+        return True
+    return saved == cur or saved.startswith(cur + "|") or cur.startswith(saved + "|")
+
+
 def fingerprint(repo_path: str, target_file: str = "") -> str:
     """代码版本指纹:git HEAD + 目标文件内容 hash。变了 = 代码动过。"""
     parts: list[str] = []

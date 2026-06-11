@@ -29,11 +29,11 @@ from gaze.diff import (
 )
 from gaze.diff.model import DiffSet
 from gaze.llm import llm_stats
-from gaze.structure import analyze_local, file_symbols, find_def_structured, to_mermaid
+from gaze.structure import file_symbols, find_def_structured
 from gaze.tools import (
     start_critique_session,
     start_flow_session,
-    start_global_session,
+    start_flow_symbol_session,
     start_overview_session,
     start_read_session,
     triage,
@@ -79,13 +79,6 @@ class CommitReq(BaseModel):
 
 class PasteReq(BaseModel):
     text: str
-
-
-class StructReq(BaseModel):
-    repo: str
-    file: str
-    line_start: int
-    line_end: int
 
 
 def _store(ds: DiffSet) -> dict:
@@ -155,14 +148,6 @@ def api_find_def(r: FindDefReq):
     return {"found": True, **d}
 
 
-@app.post("/api/structure")
-def api_structure(r: StructReq):
-    g = analyze_local(r.repo, r.file, r.line_start, r.line_end)
-    if g is None:
-        return {"mermaid": "", "note": "该文件暂不支持结构图（目前仅 Python，且需文件存在）。"}
-    return {"mermaid": to_mermaid(g), "note": g.note}
-
-
 @app.get("/api/stats")
 def api_stats():
     return llm_stats()
@@ -181,8 +166,12 @@ def api_session_steps(r: SessionReq):
     saved = store.load(key)
     if not saved:
         return {"exists": False, "steps": [], "stale": False}
-    target_file = r.target.split("::")[0] if r.target else ""
-    stale = store.fingerprint(r.repo, target_file) != saved.get("fingerprint")
+    # sym: 目标不是文件路径,只比对 git HEAD 部分(fp_compatible 做前缀兼容)
+    target_file = ""
+    if r.target and not r.target.startswith("sym:"):
+        target_file = r.target.split("::")[0]
+    stale = not store.fp_compatible(
+        saved.get("fingerprint", ""), store.fingerprint(r.repo, target_file))
     return {"exists": True, "steps": saved.get("steps", []), "stale": stale}
 
 
@@ -230,7 +219,7 @@ def _get_session(key: str, repo: str, target_file: str, factory, restart: bool):
     if saved:
         sess = GuidedSession.from_dict(saved, AgentTools(repo))
         cur = store.fingerprint(repo, target_file)
-        if cur != sess.fingerprint:   # 代码自上次会话后变了 → 提示 LLM 重新核对
+        if not store.fp_compatible(sess.fingerprint, cur):  # 代码真变了才提示重新核对
             sess.note_stale()
             sess.fingerprint = cur
         _lru_put(_SESSIONS, key, sess, _MAX_SESSIONS)
@@ -267,6 +256,21 @@ async def _handle(websocket: WebSocket, msg: dict, loop) -> None:
         await websocket.send_json({"type": "step", "text": text})
         await websocket.send_json({"type": "done"})
 
+    # 符号级流程地图(递归下钻的一层):按 repo+symbol 取会话,不依赖 diffset。
+    if action == "flow_step" and msg.get("symbol"):
+        repo = msg.get("repo", "")
+        symbol = str(msg.get("symbol", ""))
+        key = store.make_key(repo, "flow", "sym:" + symbol)
+        sess = _get_session(key, repo, "",
+                            lambda: start_flow_symbol_session(repo, symbol),
+                            bool(msg.get("restart")))
+        if sess is None:
+            await websocket.send_json(
+                {"type": "error", "message": f"未找到 `{symbol}` 的定义，无法下钻"})
+            return
+        await run_and_save(sess, key)
+        return
+
     # 「从哪开始读」项目级导读:不依赖 diffset。
     if action == "overview_step":
         repo = msg.get("repo", "")
@@ -290,14 +294,13 @@ async def _handle(websocket: WebSocket, msg: dict, loop) -> None:
             {"type": "triage_result", "items": [triage_to_json(it) for it in items]})
         await websocket.send_json({"type": "done"})
 
-    elif action in ("read_step", "critique_step", "global_step", "flow_step"):
+    elif action in ("read_step", "critique_step", "flow_step"):
         hid = msg.get("hunk_id", "")
-        phase = {"read_step": "read", "critique_step": "critique",
-                 "global_step": "global", "flow_step": "flow"}[action]
+        phase = {"read_step": "read", "critique_step": "critique", "flow_step": "flow"}[action]
         key = store.make_key(ds.repo_path, phase, hid)
         target_file = hid.split("::")[0]
         fac = {"read": start_read_session, "critique": start_critique_session,
-               "global": start_global_session, "flow": start_flow_session}[phase]
+               "flow": start_flow_session}[phase]
         sess = _get_session(key, ds.repo_path, target_file, lambda: fac(ds, hid), bool(msg.get("restart")))
         await run_and_save(sess, key)
 

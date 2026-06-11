@@ -7,7 +7,7 @@ sys.path.insert(0, str(ROOT))
 
 from gaze.diff import file_as_diffset  # noqa: E402
 from gaze.llm import llm_stats  # noqa: E402
-from gaze.tools import start_global_session, start_read_session  # noqa: E402
+from gaze.tools import start_flow_session, start_read_session  # noqa: E402
 
 
 def on_event(ev) -> None:
@@ -16,10 +16,8 @@ def on_event(ev) -> None:
     elif ev.kind == "tool_result":
         first = (ev.text.strip().splitlines() or ["(empty)"])[0]
         print(f"    [<-] {first[:80]}")
-    elif ev.kind == "status":
-        print(f"    [status] {ev.text}")
-    elif ev.kind == "error":
-        print(f"    [ERROR] {ev.text}")
+    elif ev.kind in ("status", "error"):
+        print(f"    [{ev.kind}] {ev.text}")
 
 
 def banner(t: str) -> None:
@@ -29,20 +27,19 @@ def banner(t: str) -> None:
 def main() -> None:
     root = str(ROOT)
 
-    banner("🌍 全局机理导读 · gaze/server/app.py（看它能否讲清 gaze 项目地图 + 定位）")
+    banner("🗺 流程地图 · gaze/server/app.py")
     ds = file_as_diffset(root, "gaze/server/app.py")
-    g = start_global_session(ds, ds.all_hunks()[0].id)
-    print("\n[第1步·全貌]\n" + g.step("", on_event))
-    print("\n[第2步·缩小]\n" + g.step("继续", on_event))
+    f = start_flow_session(ds, ds.all_hunks()[0].id)
+    print("\n[首层]\n" + f.step("", on_event))
 
-    banner("🔬 专注逐行 · gaze/agent/loop.py（看它能否逐行带读真实代码）")
+    banner("🔬 逐行细读 · gaze/agent/loop.py 第一步")
     ds2 = file_as_diffset(root, "gaze/agent/loop.py")
     r = start_read_session(ds2, ds2.all_hunks()[0].id)
     print("\n[第1步]\n" + r.step("", on_event))
 
     s = llm_stats()
-    print(f"\n[stats] {s['calls']} calls, in {s['tok_in']} / out {s['tok_out']} tok")
-    print("\n[dogfood done] —— 观察上面：是否报错、一步一停是否生效、领读质量、项目地图是否准确")
+    print(f"\n[stats] {s['calls']} calls, in {s['tok_in']} / out {s['tok_out']} tok, "
+          f"cache_read {s.get('cache_read', 0)}")
 
 
 if __name__ == "__main__":

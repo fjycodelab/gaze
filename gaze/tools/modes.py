@@ -12,7 +12,7 @@ import re
 from gaze import store
 from gaze.agent import AgentTools, GuidedSession, run_agent
 from gaze.diff.model import DiffSet, TriageItem
-from gaze.structure import project_tree
+from gaze.structure import find_def_structured, project_tree
 
 _PROMPTS = pathlib.Path(__file__).resolve().parents[2] / "prompts"
 
@@ -130,33 +130,6 @@ def start_critique_session(diffset: DiffSet, hunk_id: str) -> "GuidedSession | N
     )
 
 
-def start_global_session(diffset: DiffSet, hunk_id: str) -> "GuidedSession | None":
-    """全局机理导读:像导游展开地图——先讲整个项目全貌,再不断缩小到本次改动的位置。"""
-    h = diffset.get_hunk(hunk_id)
-    if h is None:
-        return None
-    tree = project_tree(diffset.repo_path) if diffset.repo_path else ""
-    tree_block = (
-        f"\n项目文件树(地图·概览):\n{tree}\n" if tree
-        else "\n(此 diff 无关联仓库,拿不到项目树;请基于改动本身做尽量宏观的说明。)\n"
-    )
-    opening = (
-        f"仓库: {diffset.repo_path}\n"
-        f"{tree_block}\n"
-        f"本次改动涉及文件: {h.file_path}\n"
-        f"改动的那一段(供你定位):\n\n{h.to_text()}\n\n"
-        "请做【全局机理导读】:像导游介绍景点——先用上面的项目文件树把整个项目这张'地图'"
-        "讲清楚(整体是做什么的、分成哪几大块、入口在哪、大致架构),再带我一步步'走近',"
-        f"缩小到本次改动的文件 `{h.file_path}` 在地图上的位置(属于哪块、起什么作用),"
-        "最后落到这次具体改动。每次只讲一步,从大到小、不断缩小。"
-    )
-    return GuidedSession(
-        _load("mentor_global"), opening, AgentTools(diffset.repo_path),
-        repo=diffset.repo_path, phase="global", target=hunk_id,
-        fingerprint=store.fingerprint(diffset.repo_path, h.file_path),
-    )
-
-
 def start_flow_session(diffset: DiffSet, hunk_id: str) -> "GuidedSession | None":
     """流程地图:一次性讲清这一层的执行流程(函数名可点击递归下钻)。"""
     h = diffset.get_hunk(hunk_id)
@@ -175,6 +148,30 @@ def start_flow_session(diffset: DiffSet, hunk_id: str) -> "GuidedSession | None"
     )
 
 
+def start_flow_symbol_session(repo_path: str, symbol: str) -> "GuidedSession | None":
+    """符号级流程地图(递归下钻的一层):以某个函数/类/变量为根,讲它内部这一层。
+
+    每个符号独立 session(独立持久化 key `sym:{name}`),前端用层级栈+面包屑组织 ——
+    这样对同一段代码追问多个函数互不干扰。
+    """
+    if not repo_path or not symbol:
+        return None
+    d = find_def_structured(repo_path, symbol)
+    if d is None:
+        return None
+    opening = (
+        f"仓库: {repo_path}\n"
+        f"目标符号 `{symbol}`(定义于 {d['file']}:{d['line']}):\n\n{d['code']}\n\n"
+        f"请用流程地图格式讲解 `{symbol}` 这一层:若是函数/类,讲它内部先调用什么→得到什么;"
+        "若是变量/常量,讲它存什么、谁写入、谁读取(用 grep 核实)。必要时 read_file 补上下文。"
+    )
+    return GuidedSession(
+        _load("flow"), opening, AgentTools(repo_path),
+        repo=repo_path, phase="flow", target="sym:" + symbol,
+        fingerprint=store.fingerprint(repo_path, d["file"]),
+    )
+
+
 def start_overview_session(repo_path: str) -> "GuidedSession | None":
     """项目级「从哪开始读」导读:不针对特定文件,规划整个项目的阅读路线。"""
     if not repo_path:
@@ -183,9 +180,10 @@ def start_overview_session(repo_path: str) -> "GuidedSession | None":
     tree_block = f"\n项目文件树:\n{tree}\n" if tree else "\n(拿不到项目树。)\n"
     opening = (
         f"仓库: {repo_path}\n{tree_block}\n"
-        "学习者刚接触这个项目,想知道【该从哪开始读、按什么顺序读】。请像向导规划阅读路线:"
-        "先一句话说项目是干嘛的,再给出第一个该读的文件(通常是入口/主流程)和理由。"
-        "每次只推荐一站,停下等我。以代码结构为准,必要时 read_file 入口和核心文件确认。"
+        "学习者刚接触这个项目。请先用 read_file 核实入口/核心文件,然后**一次性**输出【功能清单】:"
+        "第一行一句话说项目整体是干嘛的;接着按重要性编号列出最多 7 个功能,每行格式"
+        "「N. **功能名** — 入口 `文件路径` 的 `入口函数` — 一句话它做什么」(入口必须用反引号,学习者会点击);"
+        "末尾提示:想读哪个功能,点它的入口或直接说功能名。之后我说「读 X 功能」,你再用流程地图格式讲那条执行线。"
     )
     return GuidedSession(
         _load("mentor_overview"), opening, AgentTools(repo_path),

@@ -25,6 +25,10 @@ def get_llm() -> ToolLLM:
     """
     global _llm
     if _llm is None:
+        # 显式从项目根加载 .env:from_env 内部的 load_dotenv() 按 cwd 找,
+        # server 若从其他目录启动会拿不到凭证(已踩过坑)。不覆盖已有环境变量。
+        from dotenv import load_dotenv
+        load_dotenv(_ROOT / ".env")
         _llm = ToolLLM.from_env(max_tokens=4096, temperature=0.2)
     return _llm
 

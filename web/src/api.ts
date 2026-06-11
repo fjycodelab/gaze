@@ -20,8 +20,6 @@ export const commitDiff = (repo: string, hash: string) =>
 export const loadDiff = (repo: string, ref: string) =>
   post<DiffSet>('/api/load-diff', { repo, ref })
 export const pasteDiff = (text: string) => post<DiffSet>('/api/paste', { text })
-export const getStructure = (repo: string, file: string, line_start: number, line_end: number) =>
-  post<{ mermaid: string; note: string }>('/api/structure', { repo, file, line_start, line_end })
 export const getFileTree = (repo: string) => post<{ files: string[] }>('/api/file-tree', { repo })
 export const openFile = (repo: string, path: string) => post<DiffSet>('/api/open-file', { repo, path })
 export const getSymbols = (repo: string, path: string) =>

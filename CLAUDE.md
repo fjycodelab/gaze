@@ -11,18 +11,19 @@ gaze 是**人在回路的「代码领读」agent**，不是自动 review 报告�
 - **禁止做成「一键跑完丢一份报告」**（那是 CodeRabbit，明确要避开的形态）。
 
 ## 这是什么（当前形态）
-本地 web 应用：左侧选输入，右侧上半看代码（可拖拽调高）、下半与「领读员」对话。
-- **输入源**：git diff（工作区 / `a..b` 范围 / 单个提交）、提交历史树（点节点看其 diff）、粘贴 diff、**浏览项目文件**（整文件带读）。
+本地 web 应用：左侧选输入，右侧上半看代码（可拖拽调高）、下半领读区。
+- **输入源**：git diff（工作区 / `a..b` 范围 / 单个提交）、提交历史树、粘贴 diff、**浏览项目文件**（整文件带读）。
 - **Triage 分诊**：给所有 hunk 按风险排序打标签。
-- **领读三档**（对话式、一步一停、可继续 / 没懂 / 跑例子 / 追问）：
-  - 🌍 全局机理：项目树当地图，从全貌不断缩小到目标文件的位置
-  - 🔬 专注逐行：逐段逐行带读选中代码
-  - 🎯 弊端审视：逐个指出风险，能跑极端输入实证
-- **辅助**：结构关系图（局部 call graph，mermaid）、函数名点击跳定义（同文件）、Shiki 语法高亮。
+- **领读档位**（核心交互：mentor 消息里所有函数名可点击 → 抽屉看实现 → 一键下钻）：
+  - 🗺 **流程地图**（默认）：一次给整层执行流程（调用什么→得到什么），面包屑层级栈递归下钻，符号级会话独立持久化
+  - 🧭 **功能地图**（从哪开始读）：功能清单+各自入口（可点击），说「读 X」再讲那条执行线
+  - 🎯 **弊端审视**：一次性按严重度给风险清单（位置/触发/后果/改法），「证明 N」沙箱实证
+  - 🔬 **逐行细读**（辅助）：一步一停陪读，适合无调用关系的稠密算法
+- **辅助**：函数名点击跳定义（diff 区同文件 / 领读区跨文件）、Shiki 语法高亮。
 
 ## 技术栈
 - **后端** Python 3.11+：FastAPI（REST + WebSocket 流式）+ 自建 agent loop（`while tool_use`，参考 learn-claude-code）+ LLM 抽象（`llm_tools.ToolLLM`，Anthropic 原生 tool-use）+ subprocess 沙箱 + ast 结构分析。
-- **前端** React + TypeScript + Vite + Mantine（组件）+ Shiki（高亮）+ mermaid（关系图）+ react-markdown + 自写 VSplit（可拖拽分栏）。
+- **前端** React + TypeScript + Vite + Mantine（组件）+ Shiki（高亮）+ react-markdown + 自写 VSplit（可拖拽分栏）。
 - **流式**：agent 同步阻塞跑线程池，事件经 asyncio.Queue 推 WebSocket。
 - LLM 凭证：`.env` 的 `NASCD_LLM_*`（勿用 `ANTHROPIC_*`，会撞 Claude Code CLI）。
 
@@ -31,7 +32,7 @@ gaze 是**人在回路的「代码领读」agent**，不是自动 review 报告�
 - `gaze/tools/`     —— modes：triage + 领读三档工厂(start_read/global/critique_session)
 - `gaze/llm/`       —— ToolLLM 封装（唯一 import `llm_tools` 处）
 - `gaze/diff/`      —— git diff / commit / 文件 → hunk 模型（file_as_diffset、commit 树、quotepath 修复）
-- `gaze/structure/` —— ast：局部 call graph(mermaid)、项目树地图、文件符号表(跳转用)
+- `gaze/structure/` —— ast：项目树地图、文件符号表(同文件跳转)、跨文件找定义(下钻抽屉)
 - `gaze/sandbox/`   —— subprocess + timeout 沙箱
 - `gaze/server/`    —— FastAPI app + 序列化（包装上面纯逻辑给前端）
 - `gaze/render/`    —— Pygments 高亮抽象（后端遗留；前端实际用 Shiki）
@@ -63,14 +64,14 @@ gaze 是**人在回路的「代码领读」agent**，不是自动 review 报告�
 ## 修改既有代码前必须回答（防屎山）
 1 为什么这样写 2 改的根本原因 3 改完变清晰还是变复杂 4 变复杂能否先重构再改
 
-## 当前阶段：原型已成型 → 进入优化 / 清理
-形态已跑通（React 全栈 + 领读三档 + diff/文件/项目理解）。下一步以优化、清理技术债为主。
-**已知技术债**：
-- `gaze/ui/`（NiceGUI 旧版）已弃用，可删
-- 旧五功能（explain/demo/probe/negative_space）的 prompt 与 `tools/modes.py` 函数 UI 已不用（被领读三档取代）→ 删或重新接入
-- 前端 chunk 过大（Shiki+mermaid 全量打包）→ 可懒加载 / 拆包
-- 仅有 smoke_*.py，无正式 pytest 套件 / CI
-- 跨文件 go-to-definition、超大项目分块、多 provider —— 暂不做
+## 当前阶段：形态收敛（流程地图为核心）→ 持续打磨
+经多轮 dogfood，交互收敛为「流程地图 + 点击下钻」。下一步以打磨、评测落地为主。
+**已知技术债 / 待办**：
+- 评测框架未落地（docs/evaluation.md 已设计，缺 eval/ 黄金集与自动指标）
+- LLM 文本不流式（整步到达才显示，只有工具事件实时）→ 体验可再提
+- triage 在「浏览文件」模式意义弱（按钮仍显示）
+- diff 区同文件跳转与领读区 chips 是两套体验，未统一
+- 仅有 smoke_*.py，无正式 pytest 套件 / CI；超大项目分块、多 provider 暂不做
 
 ## 工作流程
 新功能先 `docs/specs/` → `docs/plans/`（我 review）→ 每个 task commit（引用 spec）→ 踩坑写 `docs/lessons/`、决策写 `docs/decisions/`

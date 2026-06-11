@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import {
   ActionIcon, AppShell, Badge, Burger, Button, Collapse, Group, ScrollArea,
-  SegmentedControl, Stack, Tabs, Text, TextInput, Textarea, Title, Tooltip,
+  SegmentedControl, Stack, Text, TextInput, Textarea, Title, Tooltip,
 } from '@mantine/core'
 import { useDisclosure } from '@mantine/hooks'
 import * as api from './api'
@@ -9,7 +9,6 @@ import type { AgentEv, Commit, DiffSet, TriageItem } from './types'
 import CommitTree from './components/CommitTree'
 import HunkList from './components/HunkList'
 import DiffView from './components/DiffView'
-import StructureGraph from './components/StructureGraph'
 import ReadingPanel from './components/ReadingPanel'
 import VSplit from './components/VSplit'
 import FileTree from './components/FileTree'
@@ -40,7 +39,6 @@ export default function App() {
   const [source, setSource] = useState<Source | null>(null)
   const [items, setItems] = useState<Record<string, TriageItem>>({})
   const [selected, setSelected] = useState<string | null>(null)
-  const [struct, setStruct] = useState<{ mermaid: string; note: string } | null>(null)
   const [symbols, setSymbols] = useState<Record<string, number>>({})
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -56,17 +54,6 @@ export default function App() {
   }, [])
 
   useEffect(() => {
-    if (!diffset || !selected) { setStruct(null); return }
-    const h = diffset.hunks.find((x) => x.id === selected)
-    if (!h || !diffset.repo_path) { setStruct(null); return }
-    let alive = true
-    api.getStructure(diffset.repo_path, h.file_path, h.new_start, h.new_start + Math.max(h.new_count, 1))
-      .then((s) => { if (alive) setStruct(s) })
-      .catch(() => { if (alive) setStruct(null) })
-    return () => { alive = false }
-  }, [selected, diffset])
-
-  useEffect(() => {
     const h = diffset?.hunks.find((x) => x.id === selected)
     if (!diffset || !h || !diffset.repo_path) { setSymbols({}); return }
     let alive = true
@@ -79,7 +66,7 @@ export default function App() {
   function applyDiffset(ds: DiffSet, src: Source) {
     setDiffset(ds); setSource(src); setItems({})
     setSelected(ds.hunks[0]?.id ?? null)  // 自动选第一个,主区立刻有内容
-    setStruct(null); setLoadOpen(false)   // 加载后收起加载区,让出空间
+    setLoadOpen(false)                    // 加载后收起加载区,让出空间
     setOverviewActive(false)              // 加载了具体内容 → 退出 overview
   }
 
@@ -256,20 +243,7 @@ export default function App() {
             <div style={{ flex: 1, minHeight: 0 }}>
               <VSplit
                 initial={340}
-                top={
-                  <Tabs defaultValue="diff" keepMounted={false}>
-                    <Tabs.List>
-                      <Tabs.Tab value="diff">Diff</Tabs.Tab>
-                      <Tabs.Tab value="graph">🕸 关系图</Tabs.Tab>
-                    </Tabs.List>
-                    <Tabs.Panel value="diff" pt="xs"><DiffView hunk={selHunk} symbols={symbols} /></Tabs.Panel>
-                    <Tabs.Panel value="graph" pt="xs">
-                      {struct?.mermaid
-                        ? <StructureGraph code={struct.mermaid} />
-                        : <Text size="sm" c="dimmed">{struct?.note || '（无结构图）'}</Text>}
-                    </Tabs.Panel>
-                  </Tabs>
-                }
+                top={<DiffView hunk={selHunk} symbols={symbols} />}
                 bottom={<ReadingPanel key={selHunk.id} target={{ kind: 'hunk', repo: diffset.repo_path, diffsetId: diffset.diffset_id, hunkId: selHunk.id }} onExpired={onExpired} />}
               />
             </div>
